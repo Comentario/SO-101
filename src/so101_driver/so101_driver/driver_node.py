@@ -2,6 +2,7 @@
 import math
 
 import rclpy
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool
@@ -77,8 +78,14 @@ class DriverNode(Node):
         if not self.torque:
             self.get_logger().info('torque off: command not sent', throttle_duration_sec=2.0)
             return
+        self._set_targets(wanted)
+
+    def _set_targets(self, wanted):
+        """Set new targets from {joint index: ticks}; the one place targets change."""
+        new = list(self.targets)  # replace the whole list: the timer never sees half an update
         for i, ticks in wanted.items():
-            self.targets[i] = ticks
+            new[i] = ticks
+        self.targets = new
 
     def on_enable_torque(self, request, response):
         """Turn torque on (holding the current pose) or off."""
@@ -102,8 +109,13 @@ def main(args=None):
     """Run the node until Ctrl-C, then release the serial port."""
     rclpy.init(args=args)
     node = DriverNode()
+    # Several threads, so a long action goal cannot block the 50 Hz timer.
+    # The default callback group is mutually exclusive: timer, topic and service
+    # still never run at the same time, so only one thread touches the bus.
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
