@@ -1,0 +1,36 @@
+"""Pure checks for a joint trajectory goal (no ROS, so they are unit-testable)."""
+import math
+
+INVALID_GOAL = -1    # same values as FollowJointTrajectory.Result
+INVALID_JOINTS = -2
+MAX_SPEED = 0.38     # rad/s: 5 ticks per 20 ms cycle is the driver's speed limit
+
+
+def validate_trajectory(names, joint_names, points, start, bounds):
+    """
+    Return None if the goal is acceptable, else (error_code, reason).
+
+    points: list of (time_s, [rad, ...]) in joint_names order.
+    start: current position in rad, in `names` order.
+    bounds: safe (low_rad, high_rad) per joint, in `names` order.
+    """
+    if sorted(joint_names) != sorted(names):
+        return INVALID_JOINTS, f'expected joints {names}, got {list(joint_names)}'
+    if not points:
+        return INVALID_GOAL, 'trajectory has no points'
+    prev_t = 0.0  # shortcut: a first point at t=0 is rejected, extend if a client needs it
+    prev = [start[names.index(n)] for n in joint_names]
+    for t, pos in points:
+        if len(pos) != len(joint_names) or not all(math.isfinite(p) for p in pos):
+            return INVALID_GOAL, f'bad positions at t={t}'
+        for n, p in zip(joint_names, pos):
+            low, high = bounds[names.index(n)]
+            if not low - 1e-6 <= p <= high + 1e-6:  # 1e-6: float noise at the exact limit
+                return INVALID_GOAL, f'{n}: {p:.2f} rad outside [{low:.2f}, {high:.2f}]'
+        if t <= prev_t:
+            return INVALID_GOAL, f'time_from_start not increasing at t={t}'
+        speed = max(abs(a - b) for a, b in zip(pos, prev)) / (t - prev_t)
+        if speed > MAX_SPEED:
+            return INVALID_GOAL, f'too fast: {speed:.2f} rad/s > {MAX_SPEED}'
+        prev_t, prev = t, pos
+    return None
