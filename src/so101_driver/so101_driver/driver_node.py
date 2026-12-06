@@ -1,7 +1,11 @@
 """ROS 2 node: publishes /joint_states and validates joint commands."""
 import math
+import time
 
+from control_msgs.action import FollowJointTrajectory
 import rclpy
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
@@ -9,6 +13,7 @@ from std_srvs.srv import SetBool
 
 from so101_driver.feetech_bus import FeetechBus
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
+from so101_driver.trajectory import INVALID_GOAL, validate_trajectory
 
 
 class DriverNode(Node):
@@ -42,6 +47,56 @@ class DriverNode(Node):
         self.create_timer(1.0 / self.get_parameter('rate_hz').value, self.publish_state)
         self.create_subscription(JointState, 'so101/joint_commands', self.on_command, 10)
         self.create_service(SetBool, 'so101/enable_torque', self.on_enable_torque)
+        # Safe limits in rad: the same range rad_to_safe_ticks clamps to.
+        self.bounds = [(ticks_to_rad(lo + self.margin), ticks_to_rad(hi - self.margin))
+                       for lo, hi in zip(self.lo, self.hi)]
+        self._active = False  # shortcut: one goal at a time, a busy node rejects the next
+        self.last_cmd_time = time.monotonic()  # groundwork for the M3 watchdog
+        # Reentrant group: execute() runs for seconds and must not block the timer.
+        self.action = ActionServer(
+            self, FollowJointTrajectory, 'so101/follow_joint_trajectory',
+            execute_callback=self.execute, goal_callback=self.on_goal,
+            cancel_callback=self.on_cancel, callback_group=ReentrantCallbackGroup())
+
+    def on_goal(self, goal_request):
+        """Accept a goal unless one is running; the content is checked in execute()."""
+        if self._active:
+            self.get_logger().warn('goal rejected: another trajectory is running')
+            return GoalResponse.REJECT
+        self._active = True
+        return GoalResponse.ACCEPT
+
+    def on_cancel(self, cancel_request):
+        """Accept every cancel request (the rclpy default rejects them all)."""
+        return CancelResponse.ACCEPT
+
+    def execute(self, goal_handle):
+        """Run one accepted goal and always free the node afterwards."""
+        try:
+            return self._run(goal_handle)
+        finally:
+            self._active = False
+
+    def _run(self, goal_handle):
+        """Check the goal, then follow it (following comes in the next chunk)."""
+        traj = goal_handle.request.trajectory
+        points = [(p.time_from_start.sec + p.time_from_start.nanosec * 1e-9, list(p.positions))
+                  for p in traj.points]
+        if not self.torque or self.last_ticks is None:
+            return self._abort(goal_handle, INVALID_GOAL, 'torque is off or no position read yet')
+        start = [ticks_to_rad(t) for t in self.last_ticks]
+        problem = validate_trajectory(self.names, traj.joint_names, points, start, self.bounds)
+        if problem:
+            return self._abort(goal_handle, *problem)
+        return self._abort(goal_handle, INVALID_GOAL, 'following not implemented yet')
+
+    def _abort(self, goal_handle, code, reason):
+        """Finish the goal as aborted, with the error code and text in the result."""
+        self.get_logger().warn(f'trajectory aborted: {reason}')
+        goal_handle.abort()
+        result = FollowJointTrajectory.Result()
+        result.error_code, result.error_string = code, reason
+        return result
 
     def publish_state(self):
         """Read all positions and publish them; skip the cycle if any read failed."""
