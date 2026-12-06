@@ -42,3 +42,4 @@ One line per problem, in the order they happened. Add new ones at the bottom.
 | 06/12 | `enable_torque` service (goal = present before torque) | on/off without a jump, joints held rigid |
 | 06/12 | Speed limiter (5 ticks/cycle ~22 deg/s) and first motion by command | wrist_roll +0.2 rad smooth; gripper clamp moves it to the limit |
 | 06/12 | flake8 and pep257 pass on the package | `pytest test/test_flake8.py test/test_pep257.py` |
+| 06/12 | Rate re-measured on the full node (50.000 Hz, max gap 45 ms); M2 closed. `git init`, `.gitignore`, first commit `55aeec8` and push to `Comentario/SO-101` (public); `colcon test`: 23 tests, 0 failures | `git ls-remote origin` matches local HEAD |
