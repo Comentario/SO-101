@@ -1,0 +1,15 @@
+# Parameters of the SO-101 driver node. Ranges (ticks) come from calibration/follower.json.
+so101_driver:
+  ros__parameters:
+    use_mock: false
+    port: /dev/ttyACM0
+    baudrate: 1000000
+    rate_hz: 50.0
+    watchdog_timeout_s: 0.5
+    margin_ticks: 50            # safety margin kept inside each measured range
+    max_step_ticks: 5           # speed limit: goal moves at most this per cycle (5 x 50 Hz ~ 22 deg/s)
+
+    joint_names: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
+    joint_ids: [1, 2, 3, 4, 5, 6]
+    range_min: [693, 900, 856, 1071, 0, 2001]
+    range_max: [3360, 3266, 3057, 3222, 4095, 3447]

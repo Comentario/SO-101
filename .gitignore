@@ -1,0 +1,14 @@
+# colcon build output
+build/
+install/
+log/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Private files (this repo is public)
+HANDOFF_*.md
+CV_*.pdf
