@@ -13,7 +13,8 @@ from std_srvs.srv import SetBool
 
 from so101_driver.feetech_bus import FeetechBus
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
-from so101_driver.trajectory import INVALID_GOAL, interpolate, validate_trajectory
+from so101_driver.trajectory import DEFAULT_WAIT, INVALID_GOAL, interpolate
+from so101_driver.trajectory import tolerances, validate_trajectory
 
 
 class DriverNode(Node):
@@ -109,9 +110,31 @@ class DriverNode(Node):
             if t >= way[-1][0]:
                 break
             time.sleep(0.02)
-        # TODO next chunk: wait until the arm is inside the tolerance before succeeding
-        goal_handle.succeed()
-        return FollowJointTrajectory.Result()
+        req = goal_handle.request
+        tol = tolerances(joint_names, [(g.name, g.position) for g in req.goal_tolerance])
+        extra = req.goal_time_tolerance
+        wait = extra.sec + extra.nanosec * 1e-9 or DEFAULT_WAIT
+        return self._arrive(goal_handle, joint_names, idx, way[-1][1], tol, wait)
+
+    def _arrive(self, goal_handle, joint_names, idx, final, tol, wait):
+        """Wait until every joint is inside its tolerance, or abort with -5."""
+        deadline = time.monotonic() + wait
+        while True:
+            err = [abs(f - ticks_to_rad(self.last_ticks[i])) for f, i in zip(final, idx)]
+            worst = max(range(len(err)), key=lambda k: err[k] - tol[k])
+            if err[worst] <= tol[worst]:  # the worst joint is inside, so all are
+                goal_handle.succeed()
+                return FollowJointTrajectory.Result()
+            if goal_handle.is_cancel_requested:
+                return self._cancel(goal_handle)
+            if not self.torque:
+                return self._abort(goal_handle, INVALID_GOAL, 'torque turned off mid-trajectory')
+            if time.monotonic() > deadline:
+                return self._abort(
+                    goal_handle, FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED,
+                    f'{joint_names[worst]}: error {err[worst]:.3f} rad '
+                    f'> tolerance {tol[worst]:.3f}')
+            time.sleep(0.02)
 
     def _send_feedback(self, goal_handle, joint_names, idx, want):
         """Publish desired, actual and error positions in the goal's joint order."""
