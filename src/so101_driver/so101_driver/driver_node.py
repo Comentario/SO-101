@@ -1,13 +1,20 @@
 """ROS 2 node: publishes /joint_states and validates joint commands."""
 import math
+import time
 
+from control_msgs.action import FollowJointTrajectory
 import rclpy
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool
 
 from so101_driver.feetech_bus import FeetechBus
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
+from so101_driver.trajectory import DEFAULT_WAIT, INVALID_GOAL, interpolate
+from so101_driver.trajectory import tolerances, validate_trajectory
 
 
 class DriverNode(Node):
@@ -41,6 +48,119 @@ class DriverNode(Node):
         self.create_timer(1.0 / self.get_parameter('rate_hz').value, self.publish_state)
         self.create_subscription(JointState, 'so101/joint_commands', self.on_command, 10)
         self.create_service(SetBool, 'so101/enable_torque', self.on_enable_torque)
+        # Safe limits in rad: the same range rad_to_safe_ticks clamps to.
+        self.bounds = [(ticks_to_rad(lo + self.margin), ticks_to_rad(hi - self.margin))
+                       for lo, hi in zip(self.lo, self.hi)]
+        self._active = False  # shortcut: one goal at a time, a busy node rejects the next
+        self.last_cmd_time = time.monotonic()  # groundwork for the M3 watchdog
+        # Reentrant group: execute() runs for seconds and must not block the timer.
+        self.action = ActionServer(
+            self, FollowJointTrajectory, 'so101/follow_joint_trajectory',
+            execute_callback=self.execute, goal_callback=self.on_goal,
+            cancel_callback=self.on_cancel, callback_group=ReentrantCallbackGroup())
+
+    def on_goal(self, goal_request):
+        """Accept a goal unless one is running; the content is checked in execute()."""
+        if self._active:
+            self.get_logger().warn('goal rejected: another trajectory is running')
+            return GoalResponse.REJECT
+        self._active = True
+        return GoalResponse.ACCEPT
+
+    def on_cancel(self, cancel_request):
+        """Accept every cancel request (the rclpy default rejects them all)."""
+        return CancelResponse.ACCEPT
+
+    def execute(self, goal_handle):
+        """Run one accepted goal and always free the node afterwards."""
+        try:
+            return self._run(goal_handle)
+        finally:
+            self._active = False
+
+    def _run(self, goal_handle):
+        """Check the goal, then follow it (following comes in the next chunk)."""
+        traj = goal_handle.request.trajectory
+        points = [(p.time_from_start.sec + p.time_from_start.nanosec * 1e-9, list(p.positions))
+                  for p in traj.points]
+        if not self.torque or self.last_ticks is None:
+            return self._abort(goal_handle, INVALID_GOAL, 'torque is off or no position read yet')
+        start = [ticks_to_rad(t) for t in self.last_ticks]
+        problem = validate_trajectory(self.names, traj.joint_names, points, start, self.bounds)
+        if problem:
+            return self._abort(goal_handle, *problem)
+        return self._follow(goal_handle, traj.joint_names, points, start)
+
+    def _follow(self, goal_handle, joint_names, points, start):
+        """Move the targets along the trajectory every 20 ms; never touches the bus."""
+        idx = [self.names.index(n) for n in joint_names]
+        way = [(0.0, [start[i] for i in idx])] + points  # the arm's own pose is time 0
+        t0 = time.monotonic()
+        while True:
+            t = time.monotonic() - t0
+            if goal_handle.is_cancel_requested:
+                return self._cancel(goal_handle)
+            if not self.torque:  # shortcut: no standard code for this, reuse INVALID_GOAL
+                return self._abort(goal_handle, INVALID_GOAL, 'torque turned off mid-trajectory')
+            want = interpolate(way, t)
+            self._set_targets({i: rad_to_safe_ticks(r, self.lo[i], self.hi[i], self.margin)[0]
+                               for i, r in zip(idx, want)})
+            self.last_cmd_time = time.monotonic()
+            self._send_feedback(goal_handle, joint_names, idx, want)
+            if t >= way[-1][0]:
+                break
+            time.sleep(0.02)
+        req = goal_handle.request
+        tol = tolerances(joint_names, [(g.name, g.position) for g in req.goal_tolerance])
+        extra = req.goal_time_tolerance
+        wait = extra.sec + extra.nanosec * 1e-9 or DEFAULT_WAIT
+        return self._arrive(goal_handle, joint_names, idx, way[-1][1], tol, wait)
+
+    def _arrive(self, goal_handle, joint_names, idx, final, tol, wait):
+        """Wait until every joint is inside its tolerance, or abort with -5."""
+        deadline = time.monotonic() + wait
+        while True:
+            err = [abs(f - ticks_to_rad(self.last_ticks[i])) for f, i in zip(final, idx)]
+            worst = max(range(len(err)), key=lambda k: err[k] - tol[k])
+            if err[worst] <= tol[worst]:  # the worst joint is inside, so all are
+                goal_handle.succeed()
+                return FollowJointTrajectory.Result()
+            if goal_handle.is_cancel_requested:
+                return self._cancel(goal_handle)
+            if not self.torque:
+                return self._abort(goal_handle, INVALID_GOAL, 'torque turned off mid-trajectory')
+            if time.monotonic() > deadline:
+                return self._abort(
+                    goal_handle, FollowJointTrajectory.Result.GOAL_TOLERANCE_VIOLATED,
+                    f'{joint_names[worst]}: error {err[worst]:.3f} rad '
+                    f'> tolerance {tol[worst]:.3f}')
+            time.sleep(0.02)
+
+    def _send_feedback(self, goal_handle, joint_names, idx, want):
+        """Publish desired, actual and error positions in the goal's joint order."""
+        actual = [ticks_to_rad(self.last_ticks[i]) for i in idx]
+        fb = FollowJointTrajectory.Feedback()
+        fb.joint_names = list(joint_names)
+        fb.desired.positions = list(want)
+        fb.actual.positions = actual
+        fb.error.positions = [d - a for d, a in zip(want, actual)]
+        goal_handle.publish_feedback(fb)
+
+    def _cancel(self, goal_handle):
+        """Freeze the arm where its goals are now (not where it was last read)."""
+        goals = self.goals  # None once torque is off: read it once
+        if goals is not None:
+            self.targets = list(goals)
+        goal_handle.canceled()
+        return FollowJointTrajectory.Result()
+
+    def _abort(self, goal_handle, code, reason):
+        """Finish the goal as aborted, with the error code and text in the result."""
+        self.get_logger().warn(f'trajectory aborted: {reason}')
+        goal_handle.abort()
+        result = FollowJointTrajectory.Result()
+        result.error_code, result.error_string = code, reason
+        return result
 
     def publish_state(self):
         """Read all positions and publish them; skip the cycle if any read failed."""
@@ -62,6 +182,10 @@ class DriverNode(Node):
 
     def on_command(self, msg):
         """Validate and clamp a joint command; it becomes a target only while torque is on."""
+        if self._active:  # shortcut: a running trajectory owns the targets
+            self.get_logger().info('trajectory running: command ignored',
+                                   throttle_duration_sec=2.0)
+            return
         ok = len(msg.name) == len(msg.position) and set(msg.name) <= set(self.names)
         if not ok or not all(math.isfinite(p) for p in msg.position):
             self.get_logger().warn('bad command ignored', throttle_duration_sec=2.0)
@@ -77,8 +201,16 @@ class DriverNode(Node):
         if not self.torque:
             self.get_logger().info('torque off: command not sent', throttle_duration_sec=2.0)
             return
+        self._set_targets(wanted)
+
+    def _set_targets(self, wanted):
+        """Set new targets from {joint index: ticks}; the one place targets change."""
+        if self.targets is None:  # torque was turned off from another thread
+            return
+        new = list(self.targets)  # replace the whole list: the timer never sees half an update
         for i, ticks in wanted.items():
-            self.targets[i] = ticks
+            new[i] = ticks
+        self.targets = new
 
     def on_enable_torque(self, request, response):
         """Turn torque on (holding the current pose) or off."""
@@ -102,8 +234,13 @@ def main(args=None):
     """Run the node until Ctrl-C, then release the serial port."""
     rclpy.init(args=args)
     node = DriverNode()
+    # Several threads, so a long action goal cannot block the 50 Hz timer.
+    # The default callback group is mutually exclusive: timer, topic and service
+    # still never run at the same time, so only one thread touches the bus.
+    executor = MultiThreadedExecutor()
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
