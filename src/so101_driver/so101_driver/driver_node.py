@@ -13,7 +13,7 @@ from std_srvs.srv import SetBool
 
 from so101_driver.feetech_bus import FeetechBus
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
-from so101_driver.trajectory import INVALID_GOAL, validate_trajectory
+from so101_driver.trajectory import INVALID_GOAL, interpolate, validate_trajectory
 
 
 class DriverNode(Node):
@@ -88,7 +88,48 @@ class DriverNode(Node):
         problem = validate_trajectory(self.names, traj.joint_names, points, start, self.bounds)
         if problem:
             return self._abort(goal_handle, *problem)
-        return self._abort(goal_handle, INVALID_GOAL, 'following not implemented yet')
+        return self._follow(goal_handle, traj.joint_names, points, start)
+
+    def _follow(self, goal_handle, joint_names, points, start):
+        """Move the targets along the trajectory every 20 ms; never touches the bus."""
+        idx = [self.names.index(n) for n in joint_names]
+        way = [(0.0, [start[i] for i in idx])] + points  # the arm's own pose is time 0
+        t0 = time.monotonic()
+        while True:
+            t = time.monotonic() - t0
+            if goal_handle.is_cancel_requested:
+                return self._cancel(goal_handle)
+            if not self.torque:  # shortcut: no standard code for this, reuse INVALID_GOAL
+                return self._abort(goal_handle, INVALID_GOAL, 'torque turned off mid-trajectory')
+            want = interpolate(way, t)
+            self._set_targets({i: rad_to_safe_ticks(r, self.lo[i], self.hi[i], self.margin)[0]
+                               for i, r in zip(idx, want)})
+            self.last_cmd_time = time.monotonic()
+            self._send_feedback(goal_handle, joint_names, idx, want)
+            if t >= way[-1][0]:
+                break
+            time.sleep(0.02)
+        # TODO next chunk: wait until the arm is inside the tolerance before succeeding
+        goal_handle.succeed()
+        return FollowJointTrajectory.Result()
+
+    def _send_feedback(self, goal_handle, joint_names, idx, want):
+        """Publish desired, actual and error positions in the goal's joint order."""
+        actual = [ticks_to_rad(self.last_ticks[i]) for i in idx]
+        fb = FollowJointTrajectory.Feedback()
+        fb.joint_names = list(joint_names)
+        fb.desired.positions = list(want)
+        fb.actual.positions = actual
+        fb.error.positions = [d - a for d, a in zip(want, actual)]
+        goal_handle.publish_feedback(fb)
+
+    def _cancel(self, goal_handle):
+        """Freeze the arm where its goals are now (not where it was last read)."""
+        goals = self.goals  # None once torque is off: read it once
+        if goals is not None:
+            self.targets = list(goals)
+        goal_handle.canceled()
+        return FollowJointTrajectory.Result()
 
     def _abort(self, goal_handle, code, reason):
         """Finish the goal as aborted, with the error code and text in the result."""
@@ -118,6 +159,10 @@ class DriverNode(Node):
 
     def on_command(self, msg):
         """Validate and clamp a joint command; it becomes a target only while torque is on."""
+        if self._active:  # shortcut: a running trajectory owns the targets
+            self.get_logger().info('trajectory running: command ignored',
+                                   throttle_duration_sec=2.0)
+            return
         ok = len(msg.name) == len(msg.position) and set(msg.name) <= set(self.names)
         if not ok or not all(math.isfinite(p) for p in msg.position):
             self.get_logger().warn('bad command ignored', throttle_duration_sec=2.0)
@@ -137,6 +182,8 @@ class DriverNode(Node):
 
     def _set_targets(self, wanted):
         """Set new targets from {joint index: ticks}; the one place targets change."""
+        if self.targets is None:  # torque was turned off from another thread
+            return
         new = list(self.targets)  # replace the whole list: the timer never sees half an update
         for i, ticks in wanted.items():
             new[i] = ticks
