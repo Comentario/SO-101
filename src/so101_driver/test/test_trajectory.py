@@ -1,8 +1,10 @@
 """Unit tests for validate_trajectory (no ROS, no hardware)."""
 import math
 
+import pytest
+
 from so101_driver.trajectory import INVALID_GOAL, INVALID_JOINTS, MAX_SPEED
-from so101_driver.trajectory import validate_trajectory
+from so101_driver.trajectory import interpolate, validate_trajectory
 
 NAMES = ['a', 'b']
 START = [0.0, 0.0]
@@ -47,3 +49,20 @@ def test_too_fast_from_start():
 def test_outside_bounds_is_rejected_not_clamped():
     code, reason = check(points=[(20.0, [1.5, 0.0])])
     assert code == INVALID_GOAL and 'outside' in reason
+
+
+WAY = [(0.0, [0.0, 1.0]), (4.0, [0.2, 1.0]), (8.0, [0.2, 0.0])]
+
+
+def test_interpolate_quarter_of_first_segment():
+    assert interpolate(WAY, 1.0) == pytest.approx([0.05, 1.0])
+
+
+def test_interpolate_second_segment():
+    assert interpolate(WAY, 6.0) == pytest.approx([0.2, 0.5])
+
+
+def test_interpolate_ends():
+    assert interpolate(WAY, 0.0) == [0.0, 1.0]
+    assert interpolate(WAY, 99.0) == [0.2, 0.0]
+    assert interpolate(WAY, -1.0) == [0.0, 1.0]

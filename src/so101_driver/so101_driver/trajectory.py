@@ -34,3 +34,18 @@ def validate_trajectory(names, joint_names, points, start, bounds):
             return INVALID_GOAL, f'too fast: {speed:.2f} rad/s > {MAX_SPEED}'
         prev_t, prev = t, pos
     return None
+
+
+def interpolate(way, t):
+    """
+    Return the linear position at time t along way = [(time_s, [rad, ...]), ...].
+
+    The first waypoint is the start (time 0); after the last one it stays there.
+    """
+    t = max(t, way[0][0])
+    if t >= way[-1][0]:
+        return list(way[-1][1])
+    for (t0, p0), (t1, p1) in zip(way, way[1:]):
+        if t < t1:
+            f = (t - t0) / (t1 - t0)
+            return [a + f * (b - a) for a, b in zip(p0, p1)]
