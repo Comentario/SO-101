@@ -11,8 +11,8 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool
 
-from so101_driver.feetech_bus import FeetechBus
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
+from so101_driver.mock_bus import MockBus
 from so101_driver.trajectory import DEFAULT_WAIT, INVALID_GOAL, interpolate
 from so101_driver.trajectory import tolerances, validate_trajectory
 
@@ -20,9 +20,10 @@ from so101_driver.trajectory import tolerances, validate_trajectory
 class DriverNode(Node):
     """Thin node: reads the bus on a timer and publishes joint positions in rad."""
 
-    def __init__(self):
+    def __init__(self, **kwargs):
         """Declare parameters, open the bus, create the publisher and the timer."""
-        super().__init__('so101_driver')
+        super().__init__('so101_driver', **kwargs)
+        self.declare_parameter('use_mock', False)
         self.declare_parameter('port', '/dev/ttyACM0')
         self.declare_parameter('baudrate', 1000000)
         self.declare_parameter('rate_hz', 50.0)
@@ -41,9 +42,13 @@ class DriverNode(Node):
         self.last_ticks = None  # last good position read
         self.goals = None  # goals sent to the servos (only while torque is on)
         self.targets = None  # where the commands ask to go; goals ramp toward it
-        self.bus = FeetechBus(self.get_parameter('port').value,
-                              self.get_parameter('baudrate').value,
-                              self.get_parameter('joint_ids').value)
+        if self.get_parameter('use_mock').value:
+            self.bus = MockBus(start=[2048] * len(self.names))
+        else:
+            from so101_driver.feetech_bus import FeetechBus  # needs the SDK: real board only
+            self.bus = FeetechBus(self.get_parameter('port').value,
+                                  self.get_parameter('baudrate').value,
+                                  self.get_parameter('joint_ids').value)
         self.pub = self.create_publisher(JointState, 'joint_states', 10)
         self.create_timer(1.0 / self.get_parameter('rate_hz').value, self.publish_state)
         self.create_subscription(JointState, 'so101/joint_commands', self.on_command, 10)
