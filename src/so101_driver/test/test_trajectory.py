@@ -4,7 +4,7 @@ import math
 import pytest
 
 from so101_driver.trajectory import INVALID_GOAL, INVALID_JOINTS, MAX_SPEED
-from so101_driver.trajectory import interpolate, validate_trajectory
+from so101_driver.trajectory import DEFAULT_TOL, interpolate, tolerances, validate_trajectory
 
 NAMES = ['a', 'b']
 START = [0.0, 0.0]
@@ -66,3 +66,12 @@ def test_interpolate_ends():
     assert interpolate(WAY, 0.0) == [0.0, 1.0]
     assert interpolate(WAY, 99.0) == [0.2, 0.0]
     assert interpolate(WAY, -1.0) == [0.0, 1.0]
+
+
+def test_tolerances_use_default_when_missing_or_zero():
+    got = tolerances(['a', 'b', 'c'], [('a', 0.05), ('b', 0.0)])
+    assert got == [0.05, DEFAULT_TOL, DEFAULT_TOL]
+
+
+def test_tolerances_follow_the_joint_order_of_the_goal():
+    assert tolerances(['b', 'a'], [('a', 0.05), ('b', 0.1)]) == [0.1, 0.05]

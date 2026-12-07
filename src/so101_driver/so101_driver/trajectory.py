@@ -49,3 +49,18 @@ def interpolate(way, t):
         if t < t1:
             f = (t - t0) / (t1 - t0)
             return [a + f * (b - a) for a, b in zip(p0, p1)]
+
+
+DEFAULT_TOL = 0.02   # rad: well above the 3-5 tick dead band (about 0.007 rad)
+DEFAULT_WAIT = 1.0   # s allowed after the trajectory ends to get inside the tolerance
+
+
+def tolerances(joint_names, goal_tolerance):
+    """
+    Return the position tolerance in rad for each joint, in joint_names order.
+
+    goal_tolerance is a list of (name, position) pairs; a missing or zero
+    entry means "use the server default", as the action interface says.
+    """
+    given = dict(goal_tolerance)
+    return [given.get(n) or DEFAULT_TOL for n in joint_names]
