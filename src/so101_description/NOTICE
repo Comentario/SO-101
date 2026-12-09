@@ -1,0 +1,6 @@
+The URDF (urdf/so101.urdf) comes from TheRobotStudio/SO-ARM100, Simulation/SO101/so101_new_calib.urdf,
+commit 141aea7bcac2744d92998e30268c413202a56f96 (Apache-2.0, see LICENSE).
+Change: mesh paths rewritten from "assets/x.stl" to "package://so101_description/meshes/x.stl".
+
+The meshes (STL) are NOT stored in this repository. scripts/fetch_meshes.sh downloads them from the same
+upstream commit and checks their SHA-256.
