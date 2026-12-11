@@ -6,6 +6,28 @@ INVALID_JOINTS = -2
 MAX_SPEED = 0.38     # rad/s: 5 ticks per 20 ms cycle is the driver's speed limit
 
 
+START_TOL = 0.05  # rad: how far a t=0 first point may be from the arm's real pose
+
+
+def drop_start_point(names, joint_names, points, start, tol=START_TOL):
+    """
+    Return (points, None) without a first point at t=0, or (points, (error_code, reason)).
+
+    MoveIt starts every trajectory with the current pose at t=0. The driver adds the arm's own
+    pose as time 0 itself, so that point is a duplicate and is dropped. If it is not where the arm
+    really is, the client has a wrong idea of the arm and the goal is refused.
+    """
+    if not points or points[0][0] != 0.0 or sorted(joint_names) != sorted(names):
+        return points, None  # nothing to drop, or malformed: validate_trajectory reports it
+    pos = points[0][1]
+    if len(pos) != len(joint_names):
+        return points, None
+    far = max(abs(p - start[names.index(n)]) for n, p in zip(joint_names, pos))
+    if not far <= tol:  # written this way so a NaN counts as "far"
+        return points, (INVALID_GOAL, f'first point at t=0 is {far:.2f} rad from the arm')
+    return points[1:], None
+
+
 def validate_trajectory(names, joint_names, points, start, bounds):
     """
     Return None if the goal is acceptable, else (error_code, reason).
