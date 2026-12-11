@@ -351,7 +351,8 @@
 
   <!-- Joint from wrist to gripper -->
   <joint name="wrist_roll" type="revolute">
-    <origin xyz="5.55112e-17 -0.0611 0.0181" rpy="1.5708 0.0486795 3.14159"/>
+    <origin xyz="5.55112e-17 -0.0611 0.0181" rpy="-1.570872 1.522117 -0.000078"/>
+    <!-- 09/12: child rotated -90 deg about the joint axis: our wrist_roll calibration zero sits 90 deg from the model zero -->
     <parent link="wrist_link"/>
     <child link="gripper_link"/>
     <axis xyz="0 0 1"/>
