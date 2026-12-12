@@ -4,7 +4,8 @@ import math
 import pytest
 
 from so101_driver.trajectory import INVALID_GOAL, INVALID_JOINTS, MAX_SPEED
-from so101_driver.trajectory import DEFAULT_TOL, interpolate, tolerances, validate_trajectory
+from so101_driver.trajectory import DEFAULT_TOL, drop_start_point, interpolate, tolerances
+from so101_driver.trajectory import validate_trajectory
 
 NAMES = ['a', 'b']
 START = [0.0, 0.0]
@@ -75,3 +76,40 @@ def test_tolerances_use_default_when_missing_or_zero():
 
 def test_tolerances_follow_the_joint_order_of_the_goal():
     assert tolerances(['b', 'a'], [('a', 0.05), ('b', 0.1)]) == [0.1, 0.05]
+
+
+def drop(points, start=START, joint_names=NAMES):
+    """Call drop_start_point with the default robot."""
+    return drop_start_point(NAMES, joint_names, list(points), start)
+
+
+def test_start_point_at_the_arm_pose_is_dropped():
+    points, problem = drop([(0.0, [0.01, 0.0]), (1.0, [0.2, 0.1])])
+    assert problem is None and points == [(1.0, [0.2, 0.1])]
+    assert check(points=points) is None
+
+
+def test_start_point_in_another_joint_order_is_dropped():
+    points, problem = drop([(0.0, [0.0, 0.0]), (1.0, [0.1, 0.2])], joint_names=['b', 'a'])
+    assert problem is None and points == [(1.0, [0.1, 0.2])]
+
+
+def test_start_point_away_from_the_arm_is_refused():
+    points, problem = drop([(0.0, [0.5, 0.0]), (1.0, [0.2, 0.1])])
+    assert problem[0] == INVALID_GOAL and 'first point at t=0' in problem[1]
+    assert len(points) == 2
+
+
+def test_nan_start_point_is_refused():
+    _, problem = drop([(0.0, [math.nan, 0.0]), (1.0, [0.2, 0.1])])
+    assert problem[0] == INVALID_GOAL
+
+
+def test_no_start_point_changes_nothing():
+    goal = [(1.0, [0.2, 0.1])]
+    assert drop(goal) == (goal, None)
+
+
+def test_goal_with_only_a_start_point_is_still_rejected():
+    points, problem = drop([(0.0, [0.0, 0.0])])
+    assert problem is None and check(points=points)[0] == INVALID_GOAL
