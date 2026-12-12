@@ -14,7 +14,8 @@ from std_srvs.srv import SetBool
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
 from so101_driver.mock_bus import MockBus
 from so101_driver.trajectory import DEFAULT_TOL, DEFAULT_WAIT, INVALID_GOAL, interpolate
-from so101_driver.trajectory import drop_start_point, tolerances, validate_trajectory
+from so101_driver.trajectory import drop_start_point, strip_held_joints, tolerances
+from so101_driver.trajectory import validate_trajectory
 
 
 class DriverNode(Node):
@@ -99,11 +100,17 @@ class DriverNode(Node):
             return self._abort(goal_handle, INVALID_GOAL, 'torque is off or no position read yet')
         start = [ticks_to_rad(t) for t in self.last_ticks]
         points, problem = drop_start_point(self.names, traj.joint_names, points, start)
+        joints = traj.joint_names
         if not problem:
-            problem = validate_trajectory(self.names, traj.joint_names, points, start, self.bounds)
+            joints, points = strip_held_joints(self.names, joints, points, start)
+            if traj.joint_names and not joints:  # nothing moves: the targets stay as they are
+                goal_handle.succeed()
+                return FollowJointTrajectory.Result()
+            problem = validate_trajectory(self.names, joints, points, start, self.bounds,
+                                          self.margin * 2 * math.pi / 4096)
         if problem:
             return self._abort(goal_handle, *problem)
-        return self._follow(goal_handle, traj.joint_names, points, start)
+        return self._follow(goal_handle, joints, points, start)
 
     def _follow(self, goal_handle, joint_names, points, start):
         """Move the targets along the trajectory every 20 ms; never touches the bus."""

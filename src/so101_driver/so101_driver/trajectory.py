@@ -7,6 +7,7 @@ MAX_SPEED = 0.38     # rad/s: 5 ticks per 20 ms cycle is the driver's speed limi
 
 
 START_TOL = 0.05  # rad: how far a t=0 first point may be from the arm's real pose
+HOLD_TOL = 0.01   # rad: a joint that moves less than this in the goal is only being held
 
 
 def drop_start_point(names, joint_names, points, start, tol=START_TOL):
@@ -28,7 +29,28 @@ def drop_start_point(names, joint_names, points, start, tol=START_TOL):
     return points[1:], None
 
 
-def validate_trajectory(names, joint_names, points, start, bounds):
+def strip_held_joints(names, joint_names, points, start, tol=HOLD_TOL):
+    """
+    Return (joint_names, points) without the joints the goal does not move.
+
+    A client that says "stay" sends the pose it read, and a loaded servo sits a bit off its goal.
+    Taking that pose as the new goal would let the error grow with every goal (a ratchet), so a
+    joint within `tol` of the arm's pose at every point keeps the target it already has. If no
+    joint moves, both lists come back empty. A malformed goal comes back unchanged, for
+    validate_trajectory to report.
+    """
+    if not joint_names or len(set(joint_names)) != len(joint_names) \
+            or any(n not in names for n in joint_names) \
+            or any(len(pos) != len(joint_names) for _, pos in points):
+        return joint_names, points
+    # NaN is not <= tol, so it counts as moving and validate_trajectory refuses it
+    moving = [k for k, n in enumerate(joint_names)
+              if not all(abs(pos[k] - start[names.index(n)]) <= tol for _, pos in points)]
+    return ([joint_names[k] for k in moving],
+            [(t, [pos[k] for k in moving]) for t, pos in points])
+
+
+def validate_trajectory(names, joint_names, points, start, bounds, slack=0.0):
     """
     Return None if the goal is acceptable, else (error_code, reason).
 
@@ -38,6 +60,8 @@ def validate_trajectory(names, joint_names, points, start, bounds):
     points: list of (time_s, [rad, ...]) in joint_names order.
     start: current position in rad, in `names` order.
     bounds: safe (low_rad, high_rad) per joint, in `names` order.
+    slack: an arm that is already outside a bound by at most this much (rad) may start there; its
+    points may not go farther out than it is. This lets a sagged joint come back in on its own.
     """
     if not joint_names or len(set(joint_names)) != len(joint_names) \
             or any(n not in names for n in joint_names):
@@ -49,6 +73,11 @@ def validate_trajectory(names, joint_names, points, start, bounds):
             return INVALID_GOAL, f'bad positions at t={t}'
         for n, p in zip(joint_names, pos):
             low, high = bounds[names.index(n)]
+            s = start[names.index(n)]
+            if low - slack <= s < low:
+                low = s
+            elif high < s <= high + slack:
+                high = s
             if not low - 1e-6 <= p <= high + 1e-6:  # 1e-6: float noise at the exact limit
                 return INVALID_GOAL, f'{n}: {p:.2f} rad outside [{low:.2f}, {high:.2f}]'
         if t <= prev_t:

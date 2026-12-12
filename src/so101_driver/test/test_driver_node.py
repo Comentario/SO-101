@@ -126,3 +126,61 @@ def test_goal_tolerance_default_has_one_value_per_joint(node):
             Parameter('joint_names', value=['a', 'b', 'c']),
             Parameter('goal_tolerance_default', value=[0.1, 0.2]),
         ])
+
+
+class SagBus(MockBus):
+    """Like MockBus, but a joint settles `sag` ticks past its goal (the elbow under load)."""
+
+    sag = [0, 0, 0]
+
+    def write_goals(self, ticks):
+        self.calls.append(('write', list(ticks)))
+        if self.torque:
+            self.pos = [t + s for t, s in zip(ticks, self.sag)]
+
+
+def run_goal(node, goal):
+    """Run `goal` with the 50 Hz timer ticking in a thread; return the goals last written."""
+    stop = threading.Event()
+
+    def tick():
+        while not stop.is_set():
+            node.publish_state()
+            time.sleep(0.02)
+
+    ticker = threading.Thread(target=tick)
+    ticker.start()
+    try:
+        node._run(goal)
+    finally:
+        stop.set()
+        ticker.join()
+    return [c for c in node.bus.calls if c[0] == 'write'][-1][1]
+
+
+def sagging_node(node):
+    """Torque on, then joint c sags 60 ticks past its goal, as the real elbow does."""
+    node.bus = SagBus(START)
+    node.publish_state()
+    node.on_enable_torque(SetBool.Request(data=True), SetBool.Response())
+    node.bus.sag = [0, 0, 60]
+    node.bus.pos[2] += 60
+    node.publish_state()
+    return ticks_to_rad(START[2] + 60)  # what a client reads from joint_states
+
+
+def test_a_joint_the_goal_does_not_move_keeps_its_target_when_it_has_sagged(node):
+    measured_c = sagging_node(node)
+    goal = FakeGoal(['a', 'c'], 1, [ticks_to_rad(START[0]) + 0.1, measured_c])
+    last = run_goal(node, goal)
+    assert goal.end == 'succeeded'
+    assert last[2] == START[2]  # not START[2] + 60: holding "where it is" would ratchet it
+
+
+def test_a_goal_that_moves_nothing_succeeds_and_writes_nothing_new(node):
+    measured_c = sagging_node(node)
+    writes = len([c for c in node.bus.calls if c[0] == 'write'])
+    goal = FakeGoal(['c'], 1, [measured_c])
+    run_goal(node, goal)
+    assert goal.end == 'succeeded'
+    assert [c for c in node.bus.calls if c[0] == 'write'][writes:] == []
