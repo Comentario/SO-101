@@ -17,9 +17,14 @@ Visualization Manager:
       Planning Request:
         Planning Group: arm
         Interactive Marker Size: 0.15
+        Query Goal State: true
       Planned Path:
         Loop Animation: false
       Robot Description: robot_description
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
