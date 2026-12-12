@@ -42,8 +42,6 @@ def validate_trajectory(names, joint_names, points, start, bounds):
     if not joint_names or len(set(joint_names)) != len(joint_names) \
             or any(n not in names for n in joint_names):
         return INVALID_JOINTS, f'expected distinct joints from {names}, got {list(joint_names)}'
-    if not points:
-        return INVALID_GOAL, 'trajectory has no points'
     prev_t = 0.0  # shortcut: a first point at t=0 is rejected, extend if a client needs it
     prev = [start[names.index(n)] for n in joint_names]
     for t, pos in points:

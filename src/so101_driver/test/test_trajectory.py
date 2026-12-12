@@ -41,8 +41,8 @@ def test_empty_joint_list_is_refused():
     assert check(joint_names=[], points=[(1.0, [])])[0] == INVALID_JOINTS
 
 
-def test_no_points():
-    assert check(points=[])[0] == INVALID_GOAL
+def test_no_points_is_a_goal_already_reached():
+    assert check(points=[]) is None
 
 
 def test_non_increasing_time():
@@ -122,9 +122,9 @@ def test_no_start_point_changes_nothing():
     assert drop(goal) == (goal, None)
 
 
-def test_goal_with_only_a_start_point_is_still_rejected():
+def test_goal_with_only_a_start_point_is_already_reached():
     points, problem = drop([(0.0, [0.0, 0.0])])
-    assert problem is None and check(points=points)[0] == INVALID_GOAL
+    assert problem is None and check(points=points) is None
 
 
 def test_start_point_of_some_joints_is_compared_with_those_joints_only():
