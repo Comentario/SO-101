@@ -184,3 +184,25 @@ def test_a_goal_that_moves_nothing_succeeds_and_writes_nothing_new(node):
     run_goal(node, goal)
     assert goal.end == 'succeeded'
     assert [c for c in node.bus.calls if c[0] == 'write'][writes:] == []
+
+
+def test_margin_is_one_value_or_one_per_joint(node):
+    assert node.margins == [50, 50, 50]  # the default: one value for all
+    n = DriverNode(parameter_overrides=[
+        Parameter('use_mock', value=True),
+        Parameter('joint_names', value=['a', 'b', 'c']),
+        Parameter('range_min', value=[0, 0, 0]),
+        Parameter('range_max', value=[4095, 4095, 4095]),
+        Parameter('margin_ticks', value=[50, 50, 20]),
+    ])
+    try:
+        assert n.bounds[2][1] == ticks_to_rad(4095 - 20) and n.bounds[0][1] == ticks_to_rad(4045)
+        assert 0 < n.slack[2] < n.slack[0]  # (20 + 15) ticks < (50 + 15) ticks
+    finally:
+        n.destroy_node()
+    with pytest.raises(ValueError):
+        DriverNode(parameter_overrides=[
+            Parameter('use_mock', value=True),
+            Parameter('joint_names', value=['a', 'b', 'c']),
+            Parameter('margin_ticks', value=[50, 20]),
+        ])

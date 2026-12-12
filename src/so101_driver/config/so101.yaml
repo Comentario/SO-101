@@ -6,7 +6,9 @@ so101_driver:
     baudrate: 1000000
     rate_hz: 50.0
     watchdog_timeout_s: 0.5
-    margin_ticks: 50            # safety margin kept inside each measured range
+    # Safety margin kept inside each measured range, per joint. The elbow rests on its stop at its
+    # calibrated limit, so a margin of 50 left its rest pose 50 ticks outside the safe range.
+    margin_ticks: [50, 50, 20, 50, 50, 50]
     max_step_ticks: 5           # speed limit: goal moves at most this per cycle (5 x 50 Hz ~ 22 deg/s)
     # Goal tolerance in rad when the client sends none (MoveIt does not). The arm stops short of its
     # goal by a steady amount; measured 11/12: elbow and shoulder_lift ~0.085, the others under 0.015.

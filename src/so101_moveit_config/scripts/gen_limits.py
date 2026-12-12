@@ -24,8 +24,11 @@ urdf_limits = {j.get('name'): (float(j.find('limit').get('lower')),
                for j in urdf.findall('joint') if j.find('limit') is not None}
 
 out = {'joint_limits': {}}
-for name, lo, hi in zip(drv['joint_names'], drv['range_min'], drv['range_max']):
-    safe = (ticks_to_rad(lo + drv['margin_ticks']), ticks_to_rad(hi - drv['margin_ticks']))
+margins = drv['margin_ticks']
+if not isinstance(margins, list):
+    margins = [margins] * len(drv['joint_names'])
+for name, lo, hi, m in zip(drv['joint_names'], drv['range_min'], drv['range_max'], margins):
+    safe = (ticks_to_rad(lo + m), ticks_to_rad(hi - m))
     low = max(safe[0], urdf_limits[name][0])
     high = min(safe[1], urdf_limits[name][1])
     out['joint_limits'][name] = {

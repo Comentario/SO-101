@@ -14,7 +14,7 @@ LIMITS = yaml.safe_load((HERE / 'config/joint_limits.yaml').read_text())['joint_
 
 def safe_range(name):
     i = DRIVER['joint_names'].index(name)
-    margin = DRIVER['margin_ticks']
+    margin = DRIVER['margin_ticks'][i]
     return (ticks_to_rad(DRIVER['range_min'][i] + margin),
             ticks_to_rad(DRIVER['range_max'][i] - margin))
 

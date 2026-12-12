@@ -60,8 +60,9 @@ def validate_trajectory(names, joint_names, points, start, bounds, slack=0.0):
     points: list of (time_s, [rad, ...]) in joint_names order.
     start: current position in rad, in `names` order.
     bounds: safe (low_rad, high_rad) per joint, in `names` order.
-    slack: an arm that is already outside a bound by at most this much (rad) may start there; its
-    points may not go farther out than it is. This lets a sagged joint come back in on its own.
+    slack: an arm that is already outside a bound by at most this much (rad, one value or one per
+    joint in `names` order) may start there; its points may not go farther out than it is. This
+    lets a sagged joint come back in on its own.
     """
     if not joint_names or len(set(joint_names)) != len(joint_names) \
             or any(n not in names for n in joint_names):
@@ -74,9 +75,10 @@ def validate_trajectory(names, joint_names, points, start, bounds, slack=0.0):
         for n, p in zip(joint_names, pos):
             low, high = bounds[names.index(n)]
             s = start[names.index(n)]
-            if low - slack <= s < low:
+            sl = slack[names.index(n)] if isinstance(slack, (list, tuple)) else slack
+            if low - sl <= s < low:
                 low = s
-            elif high < s <= high + slack:
+            elif high < s <= high + sl:
                 high = s
             if not low - 1e-6 <= p <= high + 1e-6:  # 1e-6: float noise at the exact limit
                 return INVALID_GOAL, f'{n}: {p:.2f} rad outside [{low:.2f}, {high:.2f}]'
