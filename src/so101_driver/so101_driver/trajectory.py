@@ -17,7 +17,7 @@ def drop_start_point(names, joint_names, points, start, tol=START_TOL):
     pose as time 0 itself, so that point is a duplicate and is dropped. If it is not where the arm
     really is, the client has a wrong idea of the arm and the goal is refused.
     """
-    if not points or points[0][0] != 0.0 or sorted(joint_names) != sorted(names):
+    if not points or points[0][0] != 0.0 or any(n not in names for n in joint_names):
         return points, None  # nothing to drop, or malformed: validate_trajectory reports it
     pos = points[0][1]
     if len(pos) != len(joint_names):
@@ -32,12 +32,16 @@ def validate_trajectory(names, joint_names, points, start, bounds):
     """
     Return None if the goal is acceptable, else (error_code, reason).
 
+    A goal may name only some of the joints: the others keep their goal. A name that is unknown,
+    repeated or missing (an empty list) is refused.
+
     points: list of (time_s, [rad, ...]) in joint_names order.
     start: current position in rad, in `names` order.
     bounds: safe (low_rad, high_rad) per joint, in `names` order.
     """
-    if sorted(joint_names) != sorted(names):
-        return INVALID_JOINTS, f'expected joints {names}, got {list(joint_names)}'
+    if not joint_names or len(set(joint_names)) != len(joint_names) \
+            or any(n not in names for n in joint_names):
+        return INVALID_JOINTS, f'expected distinct joints from {names}, got {list(joint_names)}'
     if not points:
         return INVALID_GOAL, 'trajectory has no points'
     prev_t = 0.0  # shortcut: a first point at t=0 is rejected, extend if a client needs it

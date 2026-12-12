@@ -1,8 +1,14 @@
 """DriverNode tests on a MockBus: no board, no serial port, no SDK."""
+import threading
+import time
+
 import pytest
 import rclpy
+from control_msgs.action import FollowJointTrajectory
+from builtin_interfaces.msg import Duration
 from rclpy.parameter import Parameter
 from std_srvs.srv import SetBool
+from trajectory_msgs.msg import JointTrajectoryPoint
 
 from so101_driver.driver_node import DriverNode
 from so101_driver.limits import ticks_to_rad
@@ -64,3 +70,49 @@ def test_enable_torque_writes_present_position_first(node):
     assert res.success
     assert [c for c in node.bus.calls if c[0] != 'read'] == [
         ('write', START), ('torque', True)]
+
+
+class FakeGoal:
+    """Stands in for the action goal handle: a goal that never cancels and remembers its end."""
+
+    is_cancel_requested = False
+
+    def __init__(self, names, seconds, positions):
+        point = JointTrajectoryPoint(positions=positions, time_from_start=Duration(sec=seconds))
+        self.request = FollowJointTrajectory.Goal()
+        self.request.trajectory.joint_names = names
+        self.request.trajectory.points = [point]
+        self.end = None
+
+    def publish_feedback(self, feedback):
+        pass
+
+    def succeed(self):
+        self.end = 'succeeded'
+
+    def abort(self):
+        self.end = 'aborted'
+
+
+def test_goal_with_some_joints_moves_them_and_holds_the_others(node):
+    node.publish_state()
+    node.on_enable_torque(SetBool.Request(data=True), SetBool.Response())
+    stop = threading.Event()
+
+    def tick():  # the 50 Hz timer, which does not run without an executor
+        while not stop.is_set():
+            node.publish_state()
+            time.sleep(0.02)
+
+    ticker = threading.Thread(target=tick)
+    ticker.start()
+    try:
+        want = [ticks_to_rad(START[0]) + 0.1, ticks_to_rad(START[1]) - 0.1]
+        goal = FakeGoal(['a', 'b'], 1, want)
+        result = node._run(goal)
+    finally:
+        stop.set()
+        ticker.join()
+    assert goal.end == 'succeeded' and result.error_code == 0
+    assert node.bus.pos[0] > START[0] and node.bus.pos[1] < START[1]
+    assert node.bus.pos[2] == START[2]  # the joint that was not in the goal stayed where it was

@@ -25,8 +25,20 @@ def test_joint_order_may_differ():
     assert check(joint_names=['b', 'a'], points=[(1.0, [0.1, 0.2])]) is None
 
 
-def test_wrong_joints():
+def test_unknown_joint_is_refused():
     assert check(joint_names=['a', 'x'])[0] == INVALID_JOINTS
+
+
+def test_some_of_the_joints_are_enough():
+    assert check(joint_names=['b'], points=[(1.0, [0.1])]) is None
+
+
+def test_repeated_joint_is_refused():
+    assert check(joint_names=['a', 'a'], points=[(1.0, [0.1, 0.1])])[0] == INVALID_JOINTS
+
+
+def test_empty_joint_list_is_refused():
+    assert check(joint_names=[], points=[(1.0, [])])[0] == INVALID_JOINTS
 
 
 def test_no_points():
@@ -113,3 +125,9 @@ def test_no_start_point_changes_nothing():
 def test_goal_with_only_a_start_point_is_still_rejected():
     points, problem = drop([(0.0, [0.0, 0.0])])
     assert problem is None and check(points=points)[0] == INVALID_GOAL
+
+
+def test_start_point_of_some_joints_is_compared_with_those_joints_only():
+    start = [0.0, 0.9]  # b is far from 0, but the goal does not name it
+    points, problem = drop_start_point(NAMES, ['a'], [(0.0, [0.01]), (1.0, [0.2])], start)
+    assert problem is None and points == [(1.0, [0.2])]
