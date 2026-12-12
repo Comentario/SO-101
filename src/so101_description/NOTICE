@@ -1,0 +1,8 @@
+The URDF (urdf/so101.urdf) comes from TheRobotStudio/SO-ARM100, Simulation/SO101/so101_new_calib.urdf,
+commit 141aea7bcac2744d92998e30268c413202a56f96 (Apache-2.0, see LICENSE).
+Changes: (1) mesh paths rewritten from "assets/x.stl" to "package://so101_description/meshes/x.stl";
+(2) the wrist_roll joint origin is rotated -90 degrees about the joint axis, because the zero of our wrist_roll
+calibration sits 90 degrees from the model zero (checked against the real arm on 09/12).
+
+The meshes (STL) are NOT stored in this repository. scripts/fetch_meshes.sh downloads them from the same
+upstream commit and checks their SHA-256.
