@@ -1,4 +1,4 @@
-"""The MoveIt limits stay inside the driver's safe range, and the named poses stay inside the limits."""
+"""The MoveIt limits stay inside the driver's safe range; named poses inside the limits."""
 import pathlib
 import xml.etree.ElementTree as ET
 
@@ -15,7 +15,8 @@ LIMITS = yaml.safe_load((HERE / 'config/joint_limits.yaml').read_text())['joint_
 def safe_range(name):
     i = DRIVER['joint_names'].index(name)
     margin = DRIVER['margin_ticks']
-    return ticks_to_rad(DRIVER['range_min'][i] + margin), ticks_to_rad(DRIVER['range_max'][i] - margin)
+    return (ticks_to_rad(DRIVER['range_min'][i] + margin),
+            ticks_to_rad(DRIVER['range_max'][i] - margin))
 
 
 def test_every_joint_has_limits_inside_the_safe_range_of_the_driver():

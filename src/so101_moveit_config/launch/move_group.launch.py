@@ -1,4 +1,4 @@
-"""MoveIt for the SO-101: the driver (real arm or mock), robot_state_publisher, move_group and RViz."""
+"""MoveIt for the SO-101: the driver (real or mock), robot_state_publisher, move_group, RViz."""
 import os
 
 from ament_index_python.packages import get_package_share_directory
