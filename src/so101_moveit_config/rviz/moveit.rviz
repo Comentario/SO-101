@@ -1,8 +1,6 @@
 Panels:
   - Class: rviz_common/Displays
     Name: Displays
-  - Class: moveit_rviz_plugin/MotionPlanning
-    Name: MotionPlanning
 Visualization Manager:
   Global Options:
     Fixed Frame: base_link
@@ -18,6 +16,7 @@ Visualization Manager:
       Enabled: true
       Planning Request:
         Planning Group: arm
+        Interactive Marker Size: 0.15
       Planned Path:
         Loop Animation: false
       Robot Description: robot_description
