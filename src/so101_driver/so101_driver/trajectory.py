@@ -81,12 +81,14 @@ DEFAULT_TOL = 0.02   # rad: well above the 3-5 tick dead band (about 0.007 rad)
 DEFAULT_WAIT = 1.0   # s allowed after the trajectory ends to get inside the tolerance
 
 
-def tolerances(joint_names, goal_tolerance):
+def tolerances(joint_names, goal_tolerance, defaults=None):
     """
     Return the position tolerance in rad for each joint, in joint_names order.
 
-    goal_tolerance is a list of (name, position) pairs; a missing or zero
-    entry means "use the server default", as the action interface says.
+    goal_tolerance is a list of (name, position) pairs from the client; a missing or zero
+    entry means "use the server default", as the action interface says. The server default is
+    defaults[name] (a dict) or, failing that, DEFAULT_TOL.
     """
     given = dict(goal_tolerance)
-    return [given.get(n) or DEFAULT_TOL for n in joint_names]
+    defaults = defaults or {}
+    return [given.get(n) or defaults.get(n) or DEFAULT_TOL for n in joint_names]

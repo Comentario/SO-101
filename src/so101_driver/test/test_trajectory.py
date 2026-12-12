@@ -131,3 +131,15 @@ def test_start_point_of_some_joints_is_compared_with_those_joints_only():
     start = [0.0, 0.9]  # b is far from 0, but the goal does not name it
     points, problem = drop_start_point(NAMES, ['a'], [(0.0, [0.01]), (1.0, [0.2])], start)
     assert problem is None and points == [(1.0, [0.2])]
+
+
+def test_tolerance_default_per_joint_from_the_server():
+    assert tolerances(['a', 'b'], [], {'a': 0.1, 'b': 0.2}) == [0.1, 0.2]
+
+
+def test_client_tolerance_beats_the_server_default():
+    assert tolerances(['a', 'b'], [('a', 0.5)], {'a': 0.1, 'b': 0.2}) == [0.5, 0.2]
+
+
+def test_joint_without_a_server_default_uses_the_global_default():
+    assert tolerances(['a', 'b'], [], {'a': 0.1}) == [0.1, DEFAULT_TOL]

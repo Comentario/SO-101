@@ -8,6 +8,9 @@ so101_driver:
     watchdog_timeout_s: 0.5
     margin_ticks: 50            # safety margin kept inside each measured range
     max_step_ticks: 5           # speed limit: goal moves at most this per cycle (5 x 50 Hz ~ 22 deg/s)
+    # Goal tolerance in rad when the client sends none (MoveIt does not). The arm stops short of its
+    # goal by a steady amount; measured 11/12: elbow and shoulder_lift ~0.085, the others under 0.015.
+    goal_tolerance_default: [0.03, 0.15, 0.15, 0.05, 0.03, 0.03]
 
     joint_names: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
     joint_ids: [1, 2, 3, 4, 5, 6]

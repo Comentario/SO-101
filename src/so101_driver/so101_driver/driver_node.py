@@ -13,7 +13,7 @@ from std_srvs.srv import SetBool
 
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
 from so101_driver.mock_bus import MockBus
-from so101_driver.trajectory import DEFAULT_WAIT, INVALID_GOAL, interpolate
+from so101_driver.trajectory import DEFAULT_TOL, DEFAULT_WAIT, INVALID_GOAL, interpolate
 from so101_driver.trajectory import drop_start_point, tolerances, validate_trajectory
 
 
@@ -33,11 +33,18 @@ class DriverNode(Node):
         self.declare_parameter('range_max', [4095])
         self.declare_parameter('margin_ticks', 50)
         self.declare_parameter('max_step_ticks', 5)
+        self.declare_parameter('goal_tolerance_default', [DEFAULT_TOL])
         self.names = self.get_parameter('joint_names').value
         self.lo = self.get_parameter('range_min').value
         self.hi = self.get_parameter('range_max').value
         self.margin = self.get_parameter('margin_ticks').value
         self.max_step = self.get_parameter('max_step_ticks').value
+        tol = list(self.get_parameter('goal_tolerance_default').value)
+        if len(tol) == 1:  # one value for every joint
+            tol *= len(self.names)
+        if len(tol) != len(self.names):
+            raise ValueError(f'goal_tolerance_default: expected {len(self.names)} values')
+        self.tol_default = dict(zip(self.names, tol))
         self.torque = False  # torque starts OFF: commands are only checked, never sent
         self.last_ticks = None  # last good position read
         self.goals = None  # goals sent to the servos (only while torque is on)
@@ -118,7 +125,10 @@ class DriverNode(Node):
                 break
             time.sleep(0.02)
         req = goal_handle.request
-        tol = tolerances(joint_names, [(g.name, g.position) for g in req.goal_tolerance])
+        tol = tolerances(joint_names, [(g.name, g.position) for g in req.goal_tolerance],
+                         self.tol_default)
+        self.get_logger().info(f'goal: {len(joint_names)} joints, '
+                               f'{len(req.goal_tolerance)} tolerances from the client')
         extra = req.goal_time_tolerance
         wait = extra.sec + extra.nanosec * 1e-9 or DEFAULT_WAIT
         return self._arrive(goal_handle, joint_names, idx, way[-1][1], tol, wait)

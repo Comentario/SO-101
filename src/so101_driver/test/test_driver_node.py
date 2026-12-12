@@ -116,3 +116,13 @@ def test_goal_with_some_joints_moves_them_and_holds_the_others(node):
     assert goal.end == 'succeeded' and result.error_code == 0
     assert node.bus.pos[0] > START[0] and node.bus.pos[1] < START[1]
     assert node.bus.pos[2] == START[2]  # the joint that was not in the goal stayed where it was
+
+
+def test_goal_tolerance_default_has_one_value_per_joint(node):
+    assert node.tol_default == {'a': 0.02, 'b': 0.02, 'c': 0.02}  # one value is used for all
+    with pytest.raises(ValueError):
+        DriverNode(parameter_overrides=[
+            Parameter('use_mock', value=True),
+            Parameter('joint_names', value=['a', 'b', 'c']),
+            Parameter('goal_tolerance_default', value=[0.1, 0.2]),
+        ])
