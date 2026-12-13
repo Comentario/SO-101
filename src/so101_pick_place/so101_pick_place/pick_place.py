@@ -10,6 +10,7 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from control_msgs.action import FollowJointTrajectory, GripperCommand
+from control_msgs.msg import JointTolerance
 from geometry_msgs.msg import Pose, PoseArray
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import (CollisionObject, Constraints, JointConstraint, MotionPlanRequest,
@@ -35,7 +36,8 @@ class PickPlace(Node):
                               ('approach_m', 0.06), ('table_top_z', -0.03),
                               ('place_z', -0.0048), ('gripper_close_rad', 0.0),
                               ('velocity_scaling', 0.3), ('block_size', 0.0255),
-                              ('stage', 'full')):  # hover, descend or full: stop earlier
+                              ('xy_gate_m', 0.006),
+                              ('stage', 'full')):  # park, hover, settle, descend or full
             self.declare_parameter(name, default)
         share = get_package_share_directory
         self.arm = Arm(os.path.join(share('so101_description'), 'urdf', 'so101.urdf'))
@@ -118,6 +120,9 @@ class PickPlace(Node):
         """Send the joint waypoints qs (list of 5 angles) straight to the driver."""
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = list(ARM)
+        # the arm settles off its goal by gravity and load; the tip is measured and re-aimed anyway
+        goal.goal_tolerance = [JointTolerance(name=n, position=0.15) for n in ARM]
+        goal.goal_time_tolerance.sec = 2
         t, prev = 0.0, self.arm_q()
         for q in qs:
             t += max(0.5, float(np.max(np.abs(np.asarray(q) - prev))) / JOINT_SPEED)
@@ -145,28 +150,62 @@ class PickPlace(Node):
                     return np.array([*q4, roll])
         raise RuntimeError(f'no vertical grasp reaches {np.round(target, 3)}')
 
-    def refine(self, target, yaw, q, tol=0.003):
-        """Re-aim until the measured tip is within tol of target (the elbow settles high)."""
-        aim = np.array(target, float)
-        for _ in range(2):
-            self.spin_for(0.5)
-            error = np.asarray(target) - self.tip()
+    def settled_error(self, target):
+        """Target minus the tip, read once the arm has stopped moving."""
+        last = None
+        for _ in range(12):
+            self.spin_for(0.25)
+            tip = self.tip()
+            if last is not None and np.linalg.norm(tip - last) < 0.0007:
+                break
+            last = tip
+        return np.asarray(target) - tip
+
+    def refine(self, target, yaw, q, shift, tol=0.003, tries=3):
+        """Re-aim until the measured tip is within tol of target: (q, final error, shift).
+
+        The arm stops short of its goal by an offset that depends on the pose and on the
+        direction of the last move (measured up to 31 mm), so the aim is shifted by the error.
+        `shift` is the offset learned so far (aim - target); the rest of the move keeps it.
+        """
+        target, shift = np.asarray(target, float), np.asarray(shift, float)
+        aim = target + shift
+        for _ in range(tries):
+            error = self.settled_error(target)
             self.get_logger().info(f'tip error {np.round(error * 1000, 1)} mm')
             if np.linalg.norm(error) < tol:
-                return q
+                return q, error, aim - target
             aim = aim + error
             q = self.solve(aim, yaw, seed=q[:4])
             self.straight([q])
-        self.spin_for(0.5)
-        error = np.asarray(target) - self.tip()
+        error = self.settled_error(target)
         self.get_logger().info(f'tip error {np.round(error * 1000, 1)} mm')
-        return q
+        return q, error, aim - target
 
-    def vertical(self, x, y, z0, z1, yaw, q):
+    def descend(self, x, y, z, yaw, q, up, shift, gate=None):
+        """Down to z in two stages (3 cm above, then z), correcting at each one: (q, shift).
+
+        The offset learned at each stage is kept for the next waypoints and for the way up.
+        With a gate, give up above the block when the tip is more than `gate` off in x, y.
+        """
+        z_now = z + up
+        for height in (0.03, 0.0):
+            qs = self.vertical(x, y, z_now, z + height, yaw, q, shift)
+            self.straight(qs)
+            q, error, shift = self.refine([x, y, z + height], yaw, qs[-1], shift)
+            z_now = z + height
+            off = float(np.linalg.norm(error[:2]))
+            if gate is not None and off > gate:
+                self.straight(self.vertical(x, y, z_now, z + up, yaw, q, shift))
+                raise RuntimeError(f'tip {off * 1000:.0f} mm off the block in x, y at '
+                                   f'{height * 1000:.0f} mm above the grasp height: not closing')
+        return q, shift
+
+    def vertical(self, x, y, z0, z1, yaw, q, shift=(0, 0, 0)):
         """IK waypoints from z0 to z1 along the vertical through (x, y); the last is the goal."""
         qs = []
         for z in np.linspace(z0, z1, 5)[1:]:
-            nxt = self.solve([x, y, z], yaw, seed=q[:4])
+            nxt = self.solve(np.array([x, y, z]) + shift, yaw, seed=q[:4])
             if np.max(np.abs(nxt - q)) > 0.4:
                 raise RuntimeError('IK jumped to another solution on a vertical move')
             qs.append(q := nxt)
@@ -191,6 +230,9 @@ class PickPlace(Node):
     def run(self):
         p = self.get_parameter
         self.spin_for(1.0)
+        if p('stage').value == 'park':
+            self.move_to(PARK)
+            return
         up = p('approach_m').value
         x, y, z, yaw = self.detect()
         px, py = p('place_xy').value
@@ -200,33 +242,44 @@ class PickPlace(Node):
         q_pre = self.solve([x, y, z + up], yaw)
         down = self.vertical(x, y, z + up, z, yaw, q_pre)
         q_place_pre = self.solve([px, py, p('place_z').value + up], 0.0)
-        down_place = self.vertical(px, py, p('place_z').value + up, p('place_z').value, 0.0,
-                                   q_place_pre)
+        self.vertical(px, py, p('place_z').value + up, p('place_z').value, 0.0, q_place_pre)
         self.add_table()
         self.grip(p('open_rad').value)
         self.move_to(q_pre)
-        self.refine([x, y, z + up], yaw, q_pre)
+        q_hover, _, shift = self.refine([x, y, z + up], yaw, q_pre, np.zeros(3))
+        if p('stage').value == 'settle':
+            # does the arm still move after a vertical move, or does it keep a fixed offset?
+            target = np.array([x, y, z])
+            for name, qs in (('down', down), ('up', self.vertical(x, y, z, z + up, yaw, down[-1])),
+                             ('down again', down)):
+                self.straight(qs)
+                for k in range(16):
+                    self.spin_for(0.25)
+                    want = target + [0, 0, up if name == 'up' else 0]
+                    err = np.round((want - self.tip()) * 1000, 1)
+                    self.get_logger().info(f'{name} +{(k + 1) * 0.25:.2f}s tip error {err} mm')
+            self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
+            self.move_to(PARK)
+            return
         if p('stage').value == 'hover':
             self.spin_for(2.0)
             self.move_to(PARK)
             return
-        self.straight(down)
-        self.refine([x, y, z], yaw, down[-1])
+        q, shift = self.descend(x, y, z, yaw, q_hover, up, shift, p('xy_gate_m').value)
         if p('stage').value == 'descend':
-            self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
+            self.straight(self.vertical(x, y, z, z + up, yaw, q, shift))
             self.move_to(PARK)
             return
         result = self.grip(p('gripper_close_rad').value)
+        self.straight(self.vertical(x, y, z, z + up, yaw, q, shift))
         if not result.stalled:
-            self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
             self.grip(p('open_rad').value)
             raise RuntimeError('the gripper closed on nothing: the block was missed')
-        self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
         self.move_to(q_place_pre)
-        self.straight(down_place)
+        pz = p('place_z').value
+        q, shift = self.descend(px, py, pz, 0.0, q_place_pre, up, np.zeros(3))
         self.grip(p('open_rad').value)
-        self.straight(self.vertical(px, py, p('place_z').value, p('place_z').value + up, 0.0,
-                                    down_place[-1]))
+        self.straight(self.vertical(px, py, pz, pz + up, 0.0, q, shift))
         self.move_to(PARK)
         self.get_logger().info('done')
 
@@ -238,4 +291,8 @@ def main():
         node.run()
     except RuntimeError as err:
         node.get_logger().error(str(err))
+        try:
+            node.move_to(PARK)
+        except RuntimeError as again:
+            node.get_logger().error(f'could not park either: {again}')
     rclpy.shutdown()
