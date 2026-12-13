@@ -1,0 +1,27 @@
+# Wrist camera, 1280x720, 9x6 board with 25 mm squares, 88 views (board moved by hand), rms about 1.3 px: looser than the overhead.
+image_width: 1280
+image_height: 720
+camera_name: wrist
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [854.71818,   0.     , 656.11912,
+           0.     , 854.55375, 377.9881 ,
+           0.     ,   0.     ,   1.     ]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.407026, 0.124841, 0.001557, 0.002797, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0.,
+         0., 1., 0.,
+         0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [596.39429,   0.     , 679.36444,   0.     ,
+           0.     , 783.90161, 381.9216 ,   0.     ,
+           0.     ,   0.     ,   1.     ,   0.     ]
