@@ -1,14 +1,23 @@
-# One controller for the whole arm: the driver's action takes any subset of the six joints, so the
-# same action serves the "arm" group and the "gripper" group.
+# Two controllers: the five arm joints go through the driver's FollowJointTrajectory action, and
+# the gripper through its GripperCommand action (a gripper blocked by an object ends as "stalled",
+# which a FollowJointTrajectory goal would report as an abort). The action name is
+# <controller name>/<action_ns>: /so101/follow_joint_trajectory and /so101_gripper/gripper_command.
 moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
 moveit_simple_controller_manager:
   controller_names:
     - so101
+    - so101_gripper
   so101:
     type: FollowJointTrajectory
     action_ns: follow_joint_trajectory
     default: true
-    joints: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
+    joints: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll]
+  so101_gripper:
+    type: GripperCommand
+    action_ns: gripper_command
+    default: true
+    joints: [gripper]
+    command_joint: gripper
 trajectory_execution:
   allowed_execution_duration_scaling: 2.0
   allowed_goal_duration_margin: 2.0

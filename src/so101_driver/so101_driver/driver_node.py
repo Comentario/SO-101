@@ -2,7 +2,7 @@
 import math
 import time
 
-from control_msgs.action import FollowJointTrajectory
+from control_msgs.action import FollowJointTrajectory, GripperCommand
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -11,13 +11,15 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_srvs.srv import SetBool
 
-from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
+from so101_driver.gripper import GRACE_S, is_stalled
+from so101_driver.limits import clamp, rad_to_safe_ticks, step_toward, ticks_to_rad
 from so101_driver.mock_bus import MockBus
 from so101_driver.trajectory import DEFAULT_TOL, DEFAULT_WAIT, INVALID_GOAL, interpolate
 from so101_driver.trajectory import drop_start_point, strip_held_joints, tolerances
 from so101_driver.trajectory import validate_trajectory
 
 START_SLACK_TICKS = 15
+GRIPPER_TIMEOUT_S = 15.0  # shortcut: one limit for a gripper goal, make it a parameter if needed
 
 
 class DriverNode(Node):
@@ -37,6 +39,7 @@ class DriverNode(Node):
         self.declare_parameter('margin_ticks', [50])  # one value, or one per joint
         self.declare_parameter('max_step_ticks', 5)
         self.declare_parameter('goal_tolerance_default', [DEFAULT_TOL])
+        self.declare_parameter('gripper_squeeze_ticks', 15)
         self.names = self.get_parameter('joint_names').value
         self.lo = self.get_parameter('range_min').value
         self.hi = self.get_parameter('range_max').value
@@ -54,6 +57,7 @@ class DriverNode(Node):
             raise ValueError(f'margin_ticks: expected {len(self.names)} values')
         self.torque = False  # torque starts OFF: commands are only checked, never sent
         self.last_ticks = None  # last good position read
+        self.read_count = 0  # good reads so far: a changed count means a fresh read
         self.goals = None  # goals sent to the servos (only while torque is on)
         self.targets = None  # where the commands ask to go; goals ramp toward it
         if self.get_parameter('use_mock').value:
@@ -80,6 +84,13 @@ class DriverNode(Node):
             self, FollowJointTrajectory, 'so101/follow_joint_trajectory',
             execute_callback=self.execute, goal_callback=self.on_goal,
             cancel_callback=self.on_cancel, callback_group=ReentrantCallbackGroup())
+        if 'gripper' in self.names:  # the same lock (_active): not together with a trajectory
+            self.gi = self.names.index('gripper')
+            self.squeeze = self.get_parameter('gripper_squeeze_ticks').value
+            self.gripper_action = ActionServer(
+                self, GripperCommand, 'so101_gripper/gripper_command',
+                execute_callback=self.execute_gripper, goal_callback=self.on_goal,
+                cancel_callback=self.on_cancel, callback_group=ReentrantCallbackGroup())
 
     def on_goal(self, goal_request):
         """Accept a goal unless one is running; the content is checked in execute()."""
@@ -99,6 +110,67 @@ class DriverNode(Node):
             return self._run(goal_handle)
         finally:
             self._active = False
+
+    def execute_gripper(self, goal_handle):
+        """Run one accepted gripper goal and always free the node afterwards."""
+        try:
+            return self._run_gripper(goal_handle)
+        finally:
+            self._active = False
+
+    def _run_gripper(self, goal_handle):
+        """
+        Close or open the gripper until it reaches the goal or stalls.
+
+        A goal ends as `reached_goal`, or as `stalled` when the jaws stop outside the tolerance (an
+        object): the target then moves to the contact plus a small squeeze, because pushing at full
+        strength trips the servo's overload protection after about 2 s. A stalled goal still
+        SUCCEEDS: that is what MoveIt's gripper handle takes as success.
+        """
+        goal, result, i = goal_handle.request.command, GripperCommand.Result(), self.gi
+        if not math.isfinite(goal.position) or not self.torque or self.last_ticks is None:
+            self.get_logger().warn('gripper goal refused: bad position, torque off or no read yet')
+            goal_handle.abort()
+            return result
+        want, _ = rad_to_safe_ticks(goal.position, self.lo[i], self.hi[i], self.margins[i])
+        tol = round(self.tol_default['gripper'] * 4096 / (2 * math.pi))
+        self._set_targets({i: want})
+        t0 = time.monotonic()
+        samples, seen, last_fresh = [], self.read_count, t0
+        while True:
+            now = time.monotonic()
+            ticks = self.last_ticks[i] if self.last_ticks else None
+            if self.read_count != seen:  # a fresh read, not the same one again
+                seen, last_fresh = self.read_count, now
+                samples = [s for s in samples if s[0] > now - 1.0] + [(now, ticks)]
+            result.position = ticks_to_rad(ticks) if ticks is not None else 0.0
+            if goal_handle.is_cancel_requested:
+                goals = self.goals
+                if goals is not None:
+                    self.targets = list(goals)
+                goal_handle.canceled()
+                return result
+            if not self.torque or now - last_fresh > 1.0 or now - t0 > GRIPPER_TIMEOUT_S:
+                self.get_logger().warn('gripper goal aborted: torque off, no fresh read, timeout')
+                goal_handle.abort()
+                return result
+            error = want - ticks
+            if abs(error) <= tol:
+                result.reached_goal = True
+                goal_handle.succeed()
+                return result
+            if now - t0 >= GRACE_S and is_stalled(samples, error, now, tol):
+                hold = clamp(ticks + (self.squeeze if error > 0 else -self.squeeze),
+                             self.lo[i] + self.margins[i], self.hi[i] - self.margins[i])
+                self._set_targets({i: hold})
+                result.stalled = True
+                self.get_logger().info(f'gripper stalled at {ticks} ticks, holding at {hold}')
+                goal_handle.succeed()
+                return result
+            fb = GripperCommand.Feedback()
+            fb.position = result.position
+            goal_handle.publish_feedback(fb)
+            time.sleep(0.02)
 
     def _run(self, goal_handle):
         """Check the goal, then follow it (following comes in the next chunk)."""
@@ -202,6 +274,7 @@ class DriverNode(Node):
             self.get_logger().warn('position read failed', throttle_duration_sec=2.0)
             return
         self.last_ticks = ticks
+        self.read_count += 1
         msg = JointState()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.name = self.names
