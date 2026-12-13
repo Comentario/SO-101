@@ -65,3 +65,24 @@ Writes homing_offset (reg 31) and min/max limits (regs 9/11) into each servo's E
   directions (dead band). Use ~5 ticks (~0.44 deg) as the baseline for the repeatability test (M5).
 - Other joints held position within +-1 tick while torque was on. Torque on/off via service: no jump.
 - Gripper rests at ~2035 ticks, below its safe minimum (2051): a clamped command moves it ~16 ticks.
+
+## Gripper on a block (12/12, servo 6, 5.1-5.2 V supply)
+- Closing on the block: the jaws stop at about 2177-2199 ticks (~0.20-0.23 rad); empty they stop at 2058 (0.017 rad).
+- Pushing at full strength: load pins at 500 and the supply sags to 4.8 V. After about 2 s the servo sets the
+  overload bit (error byte 32; the LED blinks). Temperature stayed at 27 C. Sending a new position clears it.
+  The datasheet (ST-3215-C047, 12 V variant) says: stalled above 80 % for 2 s -> overload protection, a new
+  position command clears it; over-current 2 A for 2 s; under-voltage below 4 V; over-heat above 70 C.
+  The datasheet has no register table; the status packet's error byte (scservo_sdk: voltage 1, angle 2, overheat 4,
+  over-current 8, overload 32) tells which alarm fired.
+- So a stalled gripper must not keep pushing: the driver holds the contact plus `gripper_squeeze_ticks` (20).
+  Held for 57 s at 20 ticks: load 112 steady, no alarm. At 10 ticks: load 84, firm, but the block could turn.
+- Single reads of voltage/temperature sometimes jump (one sample of 4.0 V or 38 C among hundreds): read noise, not confirmed.
+
+## Repeatability with the block held (12/12, squeeze 20, 15 random goals per joint, full speed)
+- Error = settled - goal, rad (mean / sd / min / max): pan 0.003 / 0.014 / -0.014 / 0.022; lift 0.006 / 0.011 / -0.015 / 0.022;
+  elbow 0.069 / 0.045 / 0.013 / 0.113; wrist_flex 0.016 / 0.020 / -0.009 / 0.040; wrist_roll -0.001 / 0.008 / -0.013 / 0.012.
+  Same as without the block and inside the tolerances, so they stay.
+- The gripper did not move in any of the 75 moves (change 0.0000): the block stayed held.
+- Servos read with the driver stopped after the series: alarm 0 on all six, 5.1-5.2 V; temperatures 25-31 C
+  (elbow +3, gripper +1 over the start). The alarm is not visible during the moves, only after.
+- The block is light; a heavier object needs this repeated.

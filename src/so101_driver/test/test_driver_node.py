@@ -4,7 +4,7 @@ import time
 
 import pytest
 import rclpy
-from control_msgs.action import FollowJointTrajectory
+from control_msgs.action import FollowJointTrajectory, GripperCommand
 from builtin_interfaces.msg import Duration
 from rclpy.parameter import Parameter
 from std_srvs.srv import SetBool
@@ -206,3 +206,88 @@ def test_margin_is_one_value_or_one_per_joint(node):
             Parameter('joint_names', value=['a', 'b', 'c']),
             Parameter('margin_ticks', value=[50, 20]),
         ])
+
+
+class FakeGripperGoal:
+    """Stands in for the GripperCommand goal handle."""
+
+    is_cancel_requested = False
+
+    def __init__(self, rad):
+        self.request = GripperCommand.Goal()
+        self.request.command.position = rad
+        self.end = None
+
+    def publish_feedback(self, feedback):
+        pass
+
+    def succeed(self):
+        self.end = 'succeeded'
+
+    def abort(self):
+        self.end = 'aborted'
+
+    def canceled(self):
+        self.end = 'canceled'
+
+
+@pytest.fixture
+def gnode():
+    n = DriverNode(parameter_overrides=[
+        Parameter('use_mock', value=True),
+        Parameter('joint_names', value=['a', 'gripper']),
+        Parameter('joint_ids', value=[1, 2]),
+        Parameter('range_min', value=[0, 0]),
+        Parameter('range_max', value=[4095, 4095]),
+    ])
+    n.bus = MockBus([1000, 3000])
+    n.pub = Sink()
+    n.publish_state()
+    n.on_enable_torque(SetBool.Request(data=True), SetBool.Response())
+    yield n
+    n.destroy_node()
+
+
+def run_gripper(node, rad, ticking=True):
+    goal = FakeGripperGoal(rad)
+    stop = threading.Event()
+
+    def tick():
+        while not stop.is_set():
+            node.publish_state()
+            time.sleep(0.02)
+
+    ticker = threading.Thread(target=tick)
+    if ticking:
+        ticker.start()
+    try:
+        result = node._run_gripper(goal)
+    finally:
+        stop.set()
+        if ticking:
+            ticker.join()
+    return goal, result
+
+
+def test_gripper_closing_on_nothing_reaches_the_goal(gnode):
+    goal, result = run_gripper(gnode, ticks_to_rad(2900))
+    assert goal.end == 'succeeded' and result.reached_goal and not result.stalled
+
+
+def test_gripper_blocked_by_an_object_stalls_and_holds_a_squeeze_past_the_contact(gnode):
+    gnode.bus.floor = {1: 2950}  # the object: the jaws cannot go below 2950
+    goal, result = run_gripper(gnode, ticks_to_rad(2800))
+    assert goal.end == 'succeeded' and result.stalled and not result.reached_goal
+    assert gnode.targets[1] == 2950 - gnode.squeeze  # not the goal 2800: no full push
+
+
+def test_gripper_goal_with_torque_off_is_refused(gnode):
+    gnode.on_enable_torque(SetBool.Request(data=False), SetBool.Response())
+    goal, result = run_gripper(gnode, ticks_to_rad(2900))
+    assert goal.end == 'aborted'
+
+
+def test_gripper_goal_aborts_when_there_are_no_fresh_reads(gnode):
+    gnode.bus.floor = {1: 2950}
+    goal, result = run_gripper(gnode, ticks_to_rad(2800), ticking=False)
+    assert goal.end == 'aborted' and not result.stalled  # a dead bus is not a stall

@@ -14,6 +14,10 @@ so101_driver:
     # goal by a steady amount; measured 11/12: elbow and shoulder_lift ~0.085, the others under 0.015.
     goal_tolerance_default: [0.05, 0.04, 0.20, 0.07, 0.03, 0.04]  # provisional: worst case x 1.5 over 50-130 moves per joint
 
+    # Ticks past the contact that a stalled gripper keeps pushing: the servo trips its overload
+    # protection after ~2 s of full push (alarm byte 32, 12/12); the block is held at a lower load.
+    gripper_squeeze_ticks: 20  # held the block 57 s at load 112, no alarm (10 ticks: load 84, firm but it turned)
+
     joint_names: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
     joint_ids: [1, 2, 3, 4, 5, 6]
     range_min: [693, 900, 856, 1071, 0, 2001]

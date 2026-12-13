@@ -11,6 +11,7 @@ class MockBus(ServoBus):
         self.torque = False
         self.fail_reads = 0  # the next N reads fail, like servos that do not answer
         self.calls = []  # ('read',), ('write', ticks), ('torque', on): the order matters
+        self.floor = {}  # joint index -> lowest tick it can reach (an object between the jaws)
 
     def read_positions(self):
         """Return the positions, or all None while a failure is injected (as the real bus)."""
@@ -24,7 +25,7 @@ class MockBus(ServoBus):
         """Record the goals; a joint only moves while torque is on."""
         self.calls.append(('write', list(ticks)))
         if self.torque:
-            self.pos = list(ticks)
+            self.pos = [max(t, self.floor.get(i, t)) for i, t in enumerate(ticks)]
 
     def set_torque(self, enabled):
         """Like the real bus: turning torque on first writes goal = present, or raises."""
