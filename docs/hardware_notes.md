@@ -77,3 +77,12 @@ Writes homing_offset (reg 31) and min/max limits (regs 9/11) into each servo's E
 - So a stalled gripper must not keep pushing: the driver holds the contact plus `gripper_squeeze_ticks` (20).
   Held for 57 s at 20 ticks: load 112 steady, no alarm. At 10 ticks: load 84, firm, but the block could turn.
 - Single reads of voltage/temperature sometimes jump (one sample of 4.0 V or 38 C among hundreds): read noise, not confirmed.
+
+## Repeatability with the block held (12/12, squeeze 20, 15 random goals per joint, full speed)
+- Error = settled - goal, rad (mean / sd / min / max): pan 0.003 / 0.014 / -0.014 / 0.022; lift 0.006 / 0.011 / -0.015 / 0.022;
+  elbow 0.069 / 0.045 / 0.013 / 0.113; wrist_flex 0.016 / 0.020 / -0.009 / 0.040; wrist_roll -0.001 / 0.008 / -0.013 / 0.012.
+  Same as without the block and inside the tolerances, so they stay.
+- The gripper did not move in any of the 75 moves (change 0.0000): the block stayed held.
+- Servos read with the driver stopped after the series: alarm 0 on all six, 5.1-5.2 V; temperatures 25-31 C
+  (elbow +3, gripper +1 over the start). The alarm is not visible during the moves, only after.
+- The block is light; a heavier object needs this repeated.
