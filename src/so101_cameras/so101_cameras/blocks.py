@@ -7,7 +7,7 @@ import numpy as np
 
 # Blocks measured H 117, S 105, V 160 in the lab light. The arm's blue base has the same
 # colour, so colour alone cannot tell them apart: the size and the workspace filters do.
-HSV_LOW = (105, 80, 90)
+HSV_LOW = (105, 60, 60)
 HSV_HIGH = (130, 255, 255)
 
 

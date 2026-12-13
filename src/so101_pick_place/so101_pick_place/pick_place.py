@@ -255,9 +255,9 @@ class PickPlace(Node):
             self.straight(qs)
             q, error, shift = self.refine([x, y, z + height], yaw, qs[-1], shift)
             off = float(np.linalg.norm(error[:2]))
-            if look:  # the camera, not the encoders, says how far off the block is
+            if look:  # the camera says how far off the block is; at the grasp it only looks
                 x, y, q, shift, off = self.look(x, y, z, yaw, q, shift, height,
-                                                gate if height == 0 else LOOK_MAX)
+                                                0.0 if height == 0 else LOOK_MAX)
             z_now = z + height
             if gate is not None and off > gate:
                 self.straight(self.vertical(x, y, z_now, z + up, yaw, q, shift))
