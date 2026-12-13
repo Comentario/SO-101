@@ -41,9 +41,9 @@ class BlockDetector(Node):
         self.declare_parameter('table_xyz', e['table_xyz'])
         self.declare_parameter('table_normal', e['table_normal'])
         # only blocks inside this box of base_link are kept (the arm's blue base is outside it)
-        self.declare_parameter('workspace', [0.12, 0.45, -0.25, 0.25])
+        self.declare_parameter('workspace', [0.18, 0.45, -0.25, 0.25])
         self.declare_parameter('area_min', 600)
-        self.declare_parameter('area_max', 3000)
+        self.declare_parameter('area_max', 2000)
         self.K = self.D = None
         self.tf_buffer = Buffer()
         TransformListener(self.tf_buffer, self)
