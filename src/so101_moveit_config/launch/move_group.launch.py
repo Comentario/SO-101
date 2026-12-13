@@ -29,9 +29,12 @@ def generate_launch_description():
         # mock only: ticks where a block stops the gripper (0 = no block)
         DeclareLaunchArgument('mock_object_ticks', default_value='0'),
         DeclareLaunchArgument('rviz', default_value='true'),
+        # serial port; after a usbipd re-attach WSL can leave a ghost ttyACM0 and use ttyACM1
+        DeclareLaunchArgument('port', default_value='/dev/ttyACM0'),
         Node(package='so101_driver', executable='driver_node', output='screen',
              parameters=[os.path.join(drv, 'config', 'so101.yaml'),
-                         {'use_mock': LaunchConfiguration('use_mock'),
+                         {'port': LaunchConfiguration('port'),
+                          'use_mock': LaunchConfiguration('use_mock'),
                           'mock_object_ticks': ParameterValue(
                               LaunchConfiguration('mock_object_ticks'), value_type=int)}]),
         Node(package='robot_state_publisher', executable='robot_state_publisher',

@@ -13,7 +13,11 @@ def test_ports_sort_as_numbers():
     assert pick_devices([P.format(10), P.format(2)]) == (P.format(2), P.format(10))
 
 
-@pytest.mark.parametrize('n', [0, 1, 3])
+def test_ghost_ports_are_ignored():
+    assert pick_devices([P.format(i) for i in (1, 2, 5, 6)]) == (P.format(5), P.format(6))
+
+
+@pytest.mark.parametrize('n', [0, 1])
 def test_needs_exactly_two(n):
     with pytest.raises(RuntimeError):
         pick_devices([P.format(i) for i in range(1, n + 1)])

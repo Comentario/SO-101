@@ -44,3 +44,16 @@ Error 2.4-4.6 mm, mostly +y (mean dy +2.8 mm, dx -1.4 mm). Hand placement is abo
 bound. Still open: the fitted table plane is tilted 4.9 degrees from the vertical (hand-touch noise in z or real, not
 decided; a horizontal plane was not tried), the yaw jitters by 1-9 degrees (the box includes the cube's side faces, worst
 next to a black square), and the check was static: the elbow offset under commanded moves is not in it.
+
+## When WSL gets stuck
+
+Symptoms: `ros2` commands hang, `Failed init_port fastrtps_port…` in the log, `usb_cam` nodes alive
+but not publishing, a driver that never publishes `/joint_states`.
+
+- Check `usbipd list`: `Shared` means the device is not attached to WSL any more (a Windows
+  sleep or USB reset does that). Re-attach it (`attach_cameras.sh`, `usbipd attach --wsl`).
+- A process that dies on a camera or serial port can leave a defunct (`Z`) process, ghost
+  `/dev/video*` and `/dev/ttyACM0` entries and stale `/dev/shm/*fastrtps*` files. The re-attached
+  arm then shows up as `/dev/ttyACM1` (launch with `port:=/dev/ttyACM1`) and the cameras take
+  the next USB/IP ports (the newest two are used). Delete the stale shm files with no ROS node up.
+- If the cameras still do not start, `wsl --shutdown` from Windows is the clean reset.

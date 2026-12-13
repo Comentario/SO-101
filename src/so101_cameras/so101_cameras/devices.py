@@ -15,7 +15,7 @@ def pick_devices(paths):
     """Return (wrist, overhead) from the by-path capture nodes, lowest port first."""
     def port(path):
         return int(re.search(r'usb-0:(\d+):', path).group(1))
-    found = sorted(paths, key=port)
+    found = sorted(paths, key=port)[-2:]  # ghost ports can linger after a re-attach
     if len(found) != 2:
         raise RuntimeError(f'expected 2 cameras on USB/IP, found {len(found)}: {found}. '
                            'Run attach_cameras.sh.')
