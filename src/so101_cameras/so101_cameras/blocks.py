@@ -11,7 +11,7 @@ HSV_LOW = (105, 60, 60)
 HSV_HIGH = (130, 255, 255)
 
 
-def find_blobs(bgr, area_min=600, area_max=3000, min_fill=0.6):
+def find_blobs(bgr, area_min=600, area_max=3000, min_fill=0.4):
     """Blue blobs sized like a block: dicts with centroid, area and the 4 corners of the box."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     mask = cv2.morphologyEx(cv2.inRange(hsv, HSV_LOW, HSV_HIGH), cv2.MORPH_OPEN,
