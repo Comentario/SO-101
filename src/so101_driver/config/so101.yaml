@@ -16,7 +16,7 @@ so101_driver:
 
     # Ticks past the contact that a stalled gripper keeps pushing: the servo trips its overload
     # protection after ~2 s of full push (alarm byte 32, 12/12); the block is held at a lower load.
-    gripper_squeeze_ticks: 15  # provisional: to be tuned by holding the block for 60 s
+    gripper_squeeze_ticks: 20  # held the block 57 s at load 112, no alarm (10 ticks: load 84, firm but it turned)
 
     joint_names: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
     joint_ids: [1, 2, 3, 4, 5, 6]

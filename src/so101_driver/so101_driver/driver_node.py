@@ -39,7 +39,7 @@ class DriverNode(Node):
         self.declare_parameter('margin_ticks', [50])  # one value, or one per joint
         self.declare_parameter('max_step_ticks', 5)
         self.declare_parameter('goal_tolerance_default', [DEFAULT_TOL])
-        self.declare_parameter('gripper_squeeze_ticks', 15)
+        self.declare_parameter('gripper_squeeze_ticks', 20)
         self.names = self.get_parameter('joint_names').value
         self.lo = self.get_parameter('range_min').value
         self.hi = self.get_parameter('range_max').value
