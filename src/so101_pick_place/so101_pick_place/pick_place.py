@@ -34,7 +34,8 @@ class PickPlace(Node):
         for name, default in (('block', 1), ('place_xy', [0.222, -0.051]), ('open_rad', 0.6),
                               ('approach_m', 0.06), ('table_top_z', -0.03),
                               ('place_z', -0.0048), ('gripper_close_rad', 0.0),
-                              ('velocity_scaling', 0.3), ('block_size', 0.0255)):
+                              ('velocity_scaling', 0.3), ('block_size', 0.0255),
+                              ('stage', 'full')):  # hover, descend or full: stop earlier
             self.declare_parameter(name, default)
         share = get_package_share_directory
         self.arm = Arm(os.path.join(share('so101_description'), 'urdf', 'so101.urdf'))
@@ -205,8 +206,16 @@ class PickPlace(Node):
         self.grip(p('open_rad').value)
         self.move_to(q_pre)
         self.refine([x, y, z + up], yaw, q_pre)
+        if p('stage').value == 'hover':
+            self.spin_for(2.0)
+            self.move_to(PARK)
+            return
         self.straight(down)
         self.refine([x, y, z], yaw, down[-1])
+        if p('stage').value == 'descend':
+            self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
+            self.move_to(PARK)
+            return
         result = self.grip(p('gripper_close_rad').value)
         if not result.stalled:
             self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
