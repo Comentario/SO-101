@@ -1,0 +1,12 @@
+planning_plugin: ompl_interface/OMPLPlanner
+# 0.02 rad: a start state farther outside the limits than this is refused, not pushed inside, because
+# the driver refuses a first point that is more than 0.05 rad from the real arm. Go to "ready" first.
+start_state_max_bounds_error: 0.05
+jiggle_fraction: 0.05
+request_adapters: >-
+    default_planner_request_adapters/AddTimeOptimalParameterization
+    default_planner_request_adapters/ResolveConstraintFrames
+    default_planner_request_adapters/FixWorkspaceBounds
+    default_planner_request_adapters/FixStartStateBounds
+    default_planner_request_adapters/FixStartStateCollision
+    default_planner_request_adapters/FixStartStatePathConstraints

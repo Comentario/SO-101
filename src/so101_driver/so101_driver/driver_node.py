@@ -13,8 +13,11 @@ from std_srvs.srv import SetBool
 
 from so101_driver.limits import rad_to_safe_ticks, step_toward, ticks_to_rad
 from so101_driver.mock_bus import MockBus
-from so101_driver.trajectory import DEFAULT_WAIT, INVALID_GOAL, interpolate
-from so101_driver.trajectory import drop_start_point, tolerances, validate_trajectory
+from so101_driver.trajectory import DEFAULT_TOL, DEFAULT_WAIT, INVALID_GOAL, interpolate
+from so101_driver.trajectory import drop_start_point, strip_held_joints, tolerances
+from so101_driver.trajectory import validate_trajectory
+
+START_SLACK_TICKS = 15
 
 
 class DriverNode(Node):
@@ -31,13 +34,24 @@ class DriverNode(Node):
         self.declare_parameter('joint_ids', [0])
         self.declare_parameter('range_min', [0])
         self.declare_parameter('range_max', [4095])
-        self.declare_parameter('margin_ticks', 50)
+        self.declare_parameter('margin_ticks', [50])  # one value, or one per joint
         self.declare_parameter('max_step_ticks', 5)
+        self.declare_parameter('goal_tolerance_default', [DEFAULT_TOL])
         self.names = self.get_parameter('joint_names').value
         self.lo = self.get_parameter('range_min').value
         self.hi = self.get_parameter('range_max').value
-        self.margin = self.get_parameter('margin_ticks').value
         self.max_step = self.get_parameter('max_step_ticks').value
+        tol = list(self.get_parameter('goal_tolerance_default').value)
+        if len(tol) == 1:  # one value for every joint
+            tol *= len(self.names)
+        if len(tol) != len(self.names):
+            raise ValueError(f'goal_tolerance_default: expected {len(self.names)} values')
+        self.tol_default = dict(zip(self.names, tol))
+        self.margins = list(self.get_parameter('margin_ticks').value)
+        if len(self.margins) == 1:
+            self.margins *= len(self.names)
+        if len(self.margins) != len(self.names):
+            raise ValueError(f'margin_ticks: expected {len(self.names)} values')
         self.torque = False  # torque starts OFF: commands are only checked, never sent
         self.last_ticks = None  # last good position read
         self.goals = None  # goals sent to the servos (only while torque is on)
@@ -54,8 +68,11 @@ class DriverNode(Node):
         self.create_subscription(JointState, 'so101/joint_commands', self.on_command, 10)
         self.create_service(SetBool, 'so101/enable_torque', self.on_enable_torque)
         # Safe limits in rad: the same range rad_to_safe_ticks clamps to.
-        self.bounds = [(ticks_to_rad(lo + self.margin), ticks_to_rad(hi - self.margin))
-                       for lo, hi in zip(self.lo, self.hi)]
+        self.bounds = [(ticks_to_rad(lo + m), ticks_to_rad(hi - m))
+                       for lo, hi, m in zip(self.lo, self.hi, self.margins)]
+        # An arm may start this far outside: its margin (the calibrated limit) plus a few ticks,
+        # because a joint resting on its stop can read a tick or two past the calibrated value.
+        self.slack = [(m + START_SLACK_TICKS) * 2 * math.pi / 4096 for m in self.margins]
         self._active = False  # shortcut: one goal at a time, a busy node rejects the next
         self.last_cmd_time = time.monotonic()  # groundwork for the M3 watchdog
         # Reentrant group: execute() runs for seconds and must not block the timer.
@@ -92,11 +109,17 @@ class DriverNode(Node):
             return self._abort(goal_handle, INVALID_GOAL, 'torque is off or no position read yet')
         start = [ticks_to_rad(t) for t in self.last_ticks]
         points, problem = drop_start_point(self.names, traj.joint_names, points, start)
+        joints = traj.joint_names
         if not problem:
-            problem = validate_trajectory(self.names, traj.joint_names, points, start, self.bounds)
+            joints, points = strip_held_joints(self.names, joints, points, start)
+            if traj.joint_names and not joints:  # nothing moves: the targets stay as they are
+                goal_handle.succeed()
+                return FollowJointTrajectory.Result()
+            problem = validate_trajectory(self.names, joints, points, start, self.bounds,
+                                          self.slack)
         if problem:
             return self._abort(goal_handle, *problem)
-        return self._follow(goal_handle, traj.joint_names, points, start)
+        return self._follow(goal_handle, joints, points, start)
 
     def _follow(self, goal_handle, joint_names, points, start):
         """Move the targets along the trajectory every 20 ms; never touches the bus."""
@@ -110,7 +133,7 @@ class DriverNode(Node):
             if not self.torque:  # shortcut: no standard code for this, reuse INVALID_GOAL
                 return self._abort(goal_handle, INVALID_GOAL, 'torque turned off mid-trajectory')
             want = interpolate(way, t)
-            self._set_targets({i: rad_to_safe_ticks(r, self.lo[i], self.hi[i], self.margin)[0]
+            self._set_targets({i: rad_to_safe_ticks(r, self.lo[i], self.hi[i], self.margins[i])[0]
                                for i, r in zip(idx, want)})
             self.last_cmd_time = time.monotonic()
             self._send_feedback(goal_handle, joint_names, idx, want)
@@ -118,7 +141,10 @@ class DriverNode(Node):
                 break
             time.sleep(0.02)
         req = goal_handle.request
-        tol = tolerances(joint_names, [(g.name, g.position) for g in req.goal_tolerance])
+        tol = tolerances(joint_names, [(g.name, g.position) for g in req.goal_tolerance],
+                         self.tol_default)
+        self.get_logger().info(f'goal: {len(joint_names)} joints, '
+                               f'{len(req.goal_tolerance)} tolerances from the client')
         extra = req.goal_time_tolerance
         wait = extra.sec + extra.nanosec * 1e-9 or DEFAULT_WAIT
         return self._arrive(goal_handle, joint_names, idx, way[-1][1], tol, wait)
@@ -200,7 +226,7 @@ class DriverNode(Node):
         wanted = {}
         for name, rad in zip(msg.name, msg.position):
             i = self.names.index(name)
-            ticks, clamped = rad_to_safe_ticks(rad, self.lo[i], self.hi[i], self.margin)
+            ticks, clamped = rad_to_safe_ticks(rad, self.lo[i], self.hi[i], self.margins[i])
             wanted[i] = ticks
             if clamped:
                 self.get_logger().warn(f'{name}: {rad:.2f} rad out of range, clamped to {ticks}',

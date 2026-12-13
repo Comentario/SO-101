@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<robot name="so101_new_calib">
+  <group name="arm">
+    <chain base_link="base_link" tip_link="gripper_frame_link"/>
+  </group>
+  <group name="gripper">
+    <joint name="gripper"/>
+  </group>
+  <end_effector name="hand" parent_link="gripper_link" group="gripper" parent_group="arm"/>
+</robot>
