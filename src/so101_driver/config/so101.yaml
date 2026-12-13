@@ -12,7 +12,7 @@ so101_driver:
     max_step_ticks: 5           # speed limit: goal moves at most this per cycle (5 x 50 Hz ~ 22 deg/s)
     # Goal tolerance in rad when the client sends none (MoveIt does not). The arm stops short of its
     # goal by a steady amount; measured 11/12: elbow and shoulder_lift ~0.085, the others under 0.015.
-    goal_tolerance_default: [0.03, 0.04, 0.18, 0.07, 0.03, 0.03]  # provisional: worst case x 1.5 over 20-30 moves per joint (12/12)
+    goal_tolerance_default: [0.05, 0.04, 0.20, 0.07, 0.03, 0.04]  # provisional: worst case x 1.5 over 50-130 moves per joint
 
     joint_names: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
     joint_ids: [1, 2, 3, 4, 5, 6]
