@@ -1,0 +1,7 @@
+# Pose of the overhead camera (optical frame, z forward) in base_link.
+# From the 4 inner corners A-D of the 9x6 board: gripper_frame_link touched by hand (URDF
+# kinematics) + solvePnP of the board in the image. Fit residual 2-5 mm, reprojection 3-7 px.
+parent: base_link
+child: overhead_camera
+xyz: [0.0719, 0.1308, 0.4964]
+quat_xyzw: [-0.75046, 0.63948, -0.11397, 0.12201]

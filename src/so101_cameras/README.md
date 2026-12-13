@@ -14,3 +14,8 @@ Wrist and overhead cameras (Innomaker, `usb_cam`): `/wrist/image_raw` and `/over
   launch starts the wrist 3 s after the overhead. Stop with Ctrl+C; a leftover `usb_cam_node_exe`
   keeps the device open and the next launch aborts with `terminate called ... 'char*'`.
 - `config/overhead_calibration.yaml` is the overhead intrinsics (1280x720, 9x6 board, 25 mm, 60 views, rms 0.92 px); the launch loads `config/<name>_calibration.yaml` if it exists. The wrist has none yet.
+- `config/overhead_extrinsics.yaml` is the pose of the overhead camera in `base_link`; the launch publishes it as a static TF
+  (`base_link` -> `overhead_camera`, the optical frame `usb_cam` stamps its images with). Measured with the board flat on the
+  table: the gripper tip (`gripper_frame_link`) was moved by hand to its 4 inner corners (torque off) and `solvePnP` gave the
+  board in the image. Fit residual 2-5 mm, reprojection 3-7 px. Redo it if the camera or the board moves (the board is taped
+  in place); the arm's own kinematics error is inside this calibration.

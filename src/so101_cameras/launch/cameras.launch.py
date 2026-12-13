@@ -1,6 +1,8 @@
 """Wrist and overhead cameras: /wrist/image_raw and /overhead/image_raw."""
 import os
 
+import yaml
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, TimerAction
@@ -28,10 +30,20 @@ def camera(name, device):
         }])
 
 
+def overhead_tf():
+    cfg = get_package_share_directory('so101_cameras')
+    with open(os.path.join(cfg, 'config', 'overhead_extrinsics.yaml')) as f:
+        e = yaml.safe_load(f)
+    return Node(package='tf2_ros', executable='static_transform_publisher',
+                arguments=[*map(str, e['xyz']), *map(str, e['quat_xyzw']),
+                           e['parent'], e['child']])
+
+
 def generate_launch_description():
     wrist, overhead = find_devices()
     return LaunchDescription([
         DeclareLaunchArgument('fps', default_value='15.0'),
+        overhead_tf(),
         camera('overhead', overhead),
         # started together, the wrist camera dropped off USB/IP and usb_cam aborted
         TimerAction(period=3.0, actions=[camera('wrist', wrist)]),
