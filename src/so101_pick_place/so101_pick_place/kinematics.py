@@ -67,39 +67,38 @@ class Arm:
         # tip on the target, and the tool axis leaning `tilt` from the vertical in the arm's plane
         return np.append(T[:3, 3] - target, T[:3, 2] @ radial - np.sin(tilt))
 
-    def ik_vertical(self, target, lower, upper, tol=1e-4, tilt=0.0):
+    def ik_vertical(self, target, lower, upper, tol=1e-4, tilt=0.0, seed=None):
         """(q pan..wrist_flex, error m) with the tool pointing down on `target`, or None.
 
-        `tilt` (rad) leans the tool forward from the vertical, to reach farther.
-
+        `tilt` (rad) leans the tool forward from the vertical, to reach farther. `seed` is tried
+        first (the previous waypoint, to stay on the same solution branch).
         Gauss-Newton from several seeds; the first solution inside the joint limits that has
         the tool pointing down wins. lower/upper: the 4 limits of pan, lift, elbow, wrist_flex.
         """
         target = np.asarray(target, float)
         lower, upper = np.asarray(lower, float), np.asarray(upper, float)
         pan0 = np.arctan2(target[1], target[0])
-        best = None
-        for lift in (-1.0, -0.4, -1.5, 0.2):
-            for elbow in (1.0, 0.3, 1.4):
-                q = np.array([pan0, lift, elbow, 0.5])
-                for _ in range(60):
-                    r = self._residual(q, target, tilt)
-                    if np.linalg.norm(r) < tol * 0.1:
-                        break
-                    J = np.empty((4, 4))
-                    for k in range(4):
-                        dq = np.zeros(4)
-                        dq[k] = 1e-6
-                        J[:, k] = (self._residual(q + dq, target, tilt) - r) / 1e-6
-                    q = q - np.linalg.lstsq(J, r, rcond=None)[0] * 0.8
-                T = self.fk([*q, 0.0])
-                err = np.linalg.norm(T[:3, 3] - target)
-                ok = (err < tol and T[2, 2] < -np.cos(tilt) + 0.01
-                      and np.all(q >= lower) and np.all(q <= upper))
-                if ok:
-                    return q, err
-                if best is None or err < best[1]:
-                    best = (q, err)
+        seeds = [(pan0, lift, elbow, 0.5) for lift in (-1.0, -0.4, -1.5, 0.2)
+                 for elbow in (1.0, 0.3, 1.4)]
+        if seed is not None:
+            seeds.insert(0, tuple(seed))
+        for start in seeds:
+            q = np.array(start, float)
+            for _ in range(60):
+                r = self._residual(q, target, tilt)
+                if np.linalg.norm(r) < tol * 0.1:
+                    break
+                J = np.empty((4, 4))
+                for k in range(4):
+                    dq = np.zeros(4)
+                    dq[k] = 1e-6
+                    J[:, k] = (self._residual(q + dq, target, tilt) - r) / 1e-6
+                q = q - np.linalg.lstsq(J, r, rcond=None)[0] * 0.8
+            T = self.fk([*q, 0.0])
+            err = np.linalg.norm(T[:3, 3] - target)
+            if (err < tol and T[2, 2] < -np.cos(tilt) + 0.01
+                    and np.all(q >= lower) and np.all(q <= upper)):
+                return q, err
         return None
 
     def roll_for_yaw(self, q4, yaw):

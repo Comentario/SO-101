@@ -7,6 +7,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from moveit_configs_utils import MoveItConfigsBuilder
 
 
@@ -25,10 +26,14 @@ def generate_launch_description():
               .to_moveit_configs())
     return LaunchDescription([
         DeclareLaunchArgument('use_mock', default_value='false'),
+        # mock only: ticks where a block stops the gripper (0 = no block)
+        DeclareLaunchArgument('mock_object_ticks', default_value='0'),
         DeclareLaunchArgument('rviz', default_value='true'),
         Node(package='so101_driver', executable='driver_node', output='screen',
              parameters=[os.path.join(drv, 'config', 'so101.yaml'),
-                         {'use_mock': LaunchConfiguration('use_mock')}]),
+                         {'use_mock': LaunchConfiguration('use_mock'),
+                          'mock_object_ticks': ParameterValue(
+                              LaunchConfiguration('mock_object_ticks'), value_type=int)}]),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[moveit.robot_description]),
         Node(package='moveit_ros_move_group', executable='move_group', output='screen',

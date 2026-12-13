@@ -1,0 +1,232 @@
+"""pick_place: pick one block seen by /blocks and put it down at a fixed point.
+
+MoveIt plans the free moves (joint goals from our IK, so the gripper stays vertical and the
+table is a collision object). The short vertical moves go straight to the driver as a joint
+trajectory through IK waypoints. Run it with the arm parked and torque on.
+"""
+import os
+
+import numpy as np
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from control_msgs.action import FollowJointTrajectory, GripperCommand
+from geometry_msgs.msg import Pose, PoseArray
+from moveit_msgs.action import MoveGroup
+from moveit_msgs.msg import (CollisionObject, Constraints, JointConstraint, MotionPlanRequest,
+                             PlanningScene)
+from moveit_msgs.srv import ApplyPlanningScene
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from sensor_msgs.msg import JointState
+from shape_msgs.msg import SolidPrimitive
+from trajectory_msgs.msg import JointTrajectoryPoint
+
+from so101_pick_place.kinematics import ARM, Arm, joint_limits
+
+PARK = [0.0, -1.6, 1.35, 1.0, 0.0]  # the pose the arm rests in, out of the cameras' way
+TILTS = np.radians([0, 10, 20, 30])  # the steepest approach that reaches wins
+JOINT_SPEED = 0.25  # rad/s for the direct vertical moves (the driver caps at 0.38)
+
+
+class PickPlace(Node):
+    def __init__(self):
+        super().__init__('pick_place')
+        for name, default in (('block', 1), ('place_xy', [0.222, -0.051]), ('open_rad', 0.6),
+                              ('approach_m', 0.06), ('table_top_z', -0.03),
+                              ('place_z', -0.0048), ('gripper_close_rad', 0.0),
+                              ('velocity_scaling', 0.3), ('block_size', 0.0255)):
+            self.declare_parameter(name, default)
+        share = get_package_share_directory
+        self.arm = Arm(os.path.join(share('so101_description'), 'urdf', 'so101.urdf'))
+        self.lo, self.hi = joint_limits(
+            os.path.join(share('so101_driver'), 'config', 'so101.yaml'))
+        self.q = {}
+        self.blocks = []
+        self.create_subscription(JointState, 'joint_states', self.on_joints, 10)
+        self.create_subscription(PoseArray, 'blocks', lambda m: self.blocks.append(m), 10)
+        self.move_group = ActionClient(self, MoveGroup, 'move_action')
+        self.fjt = ActionClient(self, FollowJointTrajectory, 'so101/follow_joint_trajectory')
+        self.gripper = ActionClient(self, GripperCommand, 'so101_gripper/gripper_command')
+        self.scene = self.create_client(ApplyPlanningScene, 'apply_planning_scene')
+
+    # --- plumbing -------------------------------------------------------------------------
+    def on_joints(self, msg):
+        self.q = dict(zip(msg.name, msg.position))
+
+    def wait(self, future, timeout=60.0):
+        rclpy.spin_until_future_complete(self, future, timeout_sec=timeout)
+        if not future.done():
+            raise RuntimeError('timed out')
+        return future.result()
+
+    def send(self, client, goal):
+        handle = self.wait(client.send_goal_async(goal))
+        if not handle.accepted:
+            raise RuntimeError('goal rejected')
+        return self.wait(handle.get_result_async()).result
+
+    def spin_for(self, seconds):
+        end = self.get_clock().now().nanoseconds + seconds * 1e9
+        while self.get_clock().now().nanoseconds < end:
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+    def arm_q(self):
+        return np.array([self.q[n] for n in ARM])
+
+    def tip(self):
+        return self.arm.fk(self.arm_q())[:3, 3]
+
+    # --- the pieces of the motion --------------------------------------------------------
+    def add_table(self):
+        box = CollisionObject()
+        box.header.frame_id, box.id = 'base_link', 'table'
+        top = self.get_parameter('table_top_z').value
+        box.primitives = [SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[1.2, 1.2, 0.1])]
+        pose = Pose()
+        pose.position.x, pose.position.z, pose.orientation.w = 0.3, top - 0.05, 1.0
+        box.primitive_poses = [pose]
+        box.operation = CollisionObject.ADD
+        request = ApplyPlanningScene.Request()
+        request.scene = PlanningScene(is_diff=True)
+        request.scene.world.collision_objects = [box]
+        self.scene.wait_for_service(timeout_sec=10.0)
+        if not self.wait(self.scene.call_async(request)).success:
+            raise RuntimeError('planning scene refused the table')
+
+    def move_to(self, q5):
+        """MoveIt plans a collision-free path to these 5 joint angles."""
+        c = Constraints()
+        for name, value in zip(ARM, q5):
+            c.joint_constraints.append(JointConstraint(
+                joint_name=name, position=float(value), tolerance_above=0.01,
+                tolerance_below=0.01, weight=1.0))
+        goal = MoveGroup.Goal()
+        r = goal.request = MotionPlanRequest()
+        r.group_name, r.pipeline_id = 'arm', 'ompl'
+        r.num_planning_attempts, r.allowed_planning_time = 5, 5.0
+        r.max_velocity_scaling_factor = self.get_parameter('velocity_scaling').value
+        r.max_acceleration_scaling_factor = self.get_parameter('velocity_scaling').value
+        r.goal_constraints = [c]
+        goal.planning_options.planning_scene_diff.is_diff = True
+        goal.planning_options.planning_scene_diff.robot_state.is_diff = True
+        code = self.send(self.move_group, goal).error_code.val
+        if code != 1:
+            raise RuntimeError(f'MoveIt failed with code {code}')
+
+    def straight(self, qs):
+        """Send the joint waypoints qs (list of 5 angles) straight to the driver."""
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(ARM)
+        t, prev = 0.0, self.arm_q()
+        for q in qs:
+            t += max(0.5, float(np.max(np.abs(np.asarray(q) - prev))) / JOINT_SPEED)
+            point = JointTrajectoryPoint(positions=[float(v) for v in q])
+            point.time_from_start.sec, point.time_from_start.nanosec = int(t), int(t % 1 * 1e9)
+            goal.trajectory.points.append(point)
+            prev = q
+        result = self.send(self.fjt, goal)
+        if result.error_code != 0:
+            raise RuntimeError(f'driver refused the trajectory: {result.error_string}')
+
+    def grip(self, rad):
+        goal = GripperCommand.Goal()
+        goal.command.position = float(rad)
+        return self.send(self.gripper, goal)
+
+    def solve(self, target, yaw, seed=None):
+        """5 joint angles with the tool down on target (leaning only if it must), or raise."""
+        for tilt in TILTS:
+            found = self.arm.ik_vertical(target, self.lo[:4], self.hi[:4], tilt=tilt, seed=seed)
+            if found:
+                q4 = found[0]
+                roll = self.arm.roll_for_yaw(q4, yaw)
+                if self.lo[4] <= roll <= self.hi[4]:
+                    return np.array([*q4, roll])
+        raise RuntimeError(f'no vertical grasp reaches {np.round(target, 3)}')
+
+    def refine(self, target, yaw, q, tol=0.003):
+        """Re-aim until the measured tip is within tol of target (the elbow settles high)."""
+        aim = np.array(target, float)
+        for _ in range(2):
+            self.spin_for(0.5)
+            error = np.asarray(target) - self.tip()
+            self.get_logger().info(f'tip error {np.round(error * 1000, 1)} mm')
+            if np.linalg.norm(error) < tol:
+                return q
+            aim = aim + error
+            q = self.solve(aim, yaw, seed=q[:4])
+            self.straight([q])
+        self.spin_for(0.5)
+        error = np.asarray(target) - self.tip()
+        self.get_logger().info(f'tip error {np.round(error * 1000, 1)} mm')
+        return q
+
+    def vertical(self, x, y, z0, z1, yaw, q):
+        """IK waypoints from z0 to z1 along the vertical through (x, y); the last is the goal."""
+        qs = []
+        for z in np.linspace(z0, z1, 5)[1:]:
+            nxt = self.solve([x, y, z], yaw, seed=q[:4])
+            if np.max(np.abs(nxt - q)) > 0.4:
+                raise RuntimeError('IK jumped to another solution on a vertical move')
+            qs.append(q := nxt)
+        return qs
+
+    def detect(self):
+        """Median pose of the chosen block over 5 readings of /blocks (waits up to 10 s)."""
+        i = self.get_parameter('block').value - 1
+        self.blocks.clear()
+        end = self.get_clock().now().nanoseconds + 10e9
+        while self.get_clock().now().nanoseconds < end:
+            rclpy.spin_once(self, timeout_sec=0.1)
+            seen = [m for m in self.blocks if len(m.poses) > i]
+            if len(seen) >= 5:
+                poses = [m.poses[i] for m in seen]
+                return np.median([[q.position.x, q.position.y, q.position.z,
+                                   2 * np.arctan2(q.orientation.z, q.orientation.w)]
+                                  for q in poses], axis=0)
+        raise RuntimeError(f'block {i + 1} not seen on /blocks')
+
+    # --- the sequence ---------------------------------------------------------------------
+    def run(self):
+        p = self.get_parameter
+        self.spin_for(1.0)
+        up = p('approach_m').value
+        x, y, z, yaw = self.detect()
+        px, py = p('place_xy').value
+        self.get_logger().info(f'picking at {np.round([x, y, z], 3)}, yaw {np.degrees(yaw):.0f}'
+                               f' deg; placing at ({px}, {py})')
+        # plan everything first: nothing moves unless the whole sequence is reachable
+        q_pre = self.solve([x, y, z + up], yaw)
+        down = self.vertical(x, y, z + up, z, yaw, q_pre)
+        q_place_pre = self.solve([px, py, p('place_z').value + up], 0.0)
+        down_place = self.vertical(px, py, p('place_z').value + up, p('place_z').value, 0.0,
+                                   q_place_pre)
+        self.add_table()
+        self.grip(p('open_rad').value)
+        self.move_to(q_pre)
+        self.refine([x, y, z + up], yaw, q_pre)
+        self.straight(down)
+        self.refine([x, y, z], yaw, down[-1])
+        result = self.grip(p('gripper_close_rad').value)
+        if not result.stalled:
+            self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
+            self.grip(p('open_rad').value)
+            raise RuntimeError('the gripper closed on nothing: the block was missed')
+        self.straight(self.vertical(x, y, z, z + up, yaw, down[-1]))
+        self.move_to(q_place_pre)
+        self.straight(down_place)
+        self.grip(p('open_rad').value)
+        self.straight(self.vertical(px, py, p('place_z').value, p('place_z').value + up, 0.0,
+                                    down_place[-1]))
+        self.move_to(PARK)
+        self.get_logger().info('done')
+
+
+def main():
+    rclpy.init()
+    node = PickPlace()
+    try:
+        node.run()
+    except RuntimeError as err:
+        node.get_logger().error(str(err))
+    rclpy.shutdown()

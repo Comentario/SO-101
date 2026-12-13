@@ -14,6 +14,7 @@ setup(
         ('share/' + package_name + '/launch', glob.glob('launch/*.py')),
     ],
     install_requires=['setuptools'],
+    entry_points={'console_scripts': ['pick_place = so101_pick_place.pick_place:main']},
     zip_safe=True,
     maintainer='Daniel Alipazaga Lazo',
     maintainer_email='alipazaga.daniel@gmail.com',
