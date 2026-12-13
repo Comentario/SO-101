@@ -1,0 +1,21 @@
+# Overhead camera, 1280x720, 9x6 board with 25 mm squares, 60 views (worst 15 % dropped), rms 0.92 px.
+image_width: 1280
+image_height: 720
+camera_name: overhead
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [770.375795, 0.000000, 666.543547, 0.000000, 768.041711, 332.667126, 0.000000, 0.000000, 1.000000]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.402774, 0.192401, -0.000366, 0.002588, -0.049095]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1., 0., 0., 0., 1., 0., 0., 0., 1.]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [770.375795, 0.000000, 666.543547, 0.000000, 0.000000, 768.041711, 332.667126, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000]
