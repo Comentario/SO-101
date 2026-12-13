@@ -5,3 +5,6 @@ parent: base_link
 child: overhead_camera
 xyz: [0.0719, 0.1308, 0.4964]
 quat_xyzw: [-0.75046, 0.63948, -0.11397, 0.12201]
+# Table (board) plane in base_link from the same fit: a point on it and its upward normal.
+table_xyz: [0.3132, 0.1609, -0.0239]
+table_normal: [0.0830, 0.0230, 0.9963]

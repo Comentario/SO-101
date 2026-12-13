@@ -16,6 +16,7 @@ setup(
         ('lib/' + package_name, ['scripts/attach_cameras.sh']),
     ],
     install_requires=['setuptools'],
+    entry_points={'console_scripts': ['block_detector = so101_cameras.block_detector:main']},
     zip_safe=True,
     maintainer='Daniel Alipazaga Lazo',
     maintainer_email='alipazaga.daniel@gmail.com',

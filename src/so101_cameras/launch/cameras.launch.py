@@ -5,7 +5,8 @@ import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, TimerAction
+from launch.actions import DeclareLaunchArgument, GroupAction, TimerAction
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from so101_cameras.devices import find_devices
@@ -39,12 +40,20 @@ def overhead_tf():
                            e['parent'], e['child']])
 
 
+def detector():
+    # numpy 2 in ~/.local breaks the system cv2: keep user site-packages out of this node
+    return Node(package='so101_cameras', executable='block_detector', output='screen',
+                additional_env={'PYTHONNOUSERSITE': '1'})
+
+
 def generate_launch_description():
     wrist, overhead = find_devices()
     return LaunchDescription([
         DeclareLaunchArgument('fps', default_value='15.0'),
+        DeclareLaunchArgument('detect', default_value='true'),
         overhead_tf(),
         camera('overhead', overhead),
         # started together, the wrist camera dropped off USB/IP and usb_cam aborted
         TimerAction(period=3.0, actions=[camera('wrist', wrist)]),
+        GroupAction([detector()], condition=IfCondition(LaunchConfiguration('detect'))),
     ])
