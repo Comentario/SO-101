@@ -18,4 +18,5 @@ Wrist and overhead cameras (Innomaker, `usb_cam`): `/wrist/image_raw` and `/over
   (`base_link` -> `overhead_camera`, the optical frame `usb_cam` stamps its images with). Measured with the board flat on the
   table: the gripper tip (`gripper_frame_link`) was moved by hand to its 4 inner corners (torque off) and `solvePnP` gave the
   board in the image. Fit residual 2-5 mm, reprojection 3-7 px. Redo it if the camera or the board moves (the board is taped
-  in place); the arm's own kinematics error is inside this calibration.
+  in place). It holds for the arm posed by hand with torque off; under commanded moves the elbow settles 0.07-0.11 rad
+  high, which can shift the tip by about a centimetre, so compare the real tip pose with the target before trusting a grasp.
