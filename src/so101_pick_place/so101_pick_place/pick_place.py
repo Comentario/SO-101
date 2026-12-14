@@ -46,7 +46,7 @@ class PickPlace(Node):
                               ('approach_m', 0.06), ('table_top_z', -0.03),
                               ('place_z', -0.0048), ('gripper_close_rad', 0.0),
                               ('velocity_scaling', 0.3), ('block_size', 0.0255),
-                              ('xy_gate_m', 0.006),
+                              ('xy_gate_m', 0.008),
                               ('stage', 'full'),  # park, hover, settle, descend or full
                               ('hold_s', 2.0), ('teach_xy', [0.22, 0.067])):
             self.declare_parameter(name, default)
