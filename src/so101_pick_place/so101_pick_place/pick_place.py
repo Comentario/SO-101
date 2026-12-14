@@ -282,19 +282,31 @@ class PickPlace(Node):
         return qs
 
     def detect(self):
-        """Median pose of the chosen block over 5 readings of /blocks (waits up to 10 s)."""
+        """Pose of the chosen block from /blocks: median of 10 readings that must agree.
+
+        Waits up to 15 s. In dim light the overhead detector loses the block or sees a bright
+        side face (the centroid then moves 10-25 mm), so a reading that is not stable is refused.
+        """
         i = self.get_parameter('block').value - 1
         self.blocks.clear()
-        end = self.get_clock().now().nanoseconds + 10e9
+        end = self.get_clock().now().nanoseconds + 15e9
         while self.get_clock().now().nanoseconds < end:
             rclpy.spin_once(self, timeout_sec=0.1)
             seen = [m for m in self.blocks if len(m.poses) > i]
-            if len(seen) >= 5:
-                poses = [m.poses[i] for m in seen]
-                return np.median([[q.position.x, q.position.y, q.position.z,
-                                   2 * np.arctan2(q.orientation.z, q.orientation.w)]
-                                  for q in poses], axis=0)
-        raise RuntimeError(f'block {i + 1} not seen on /blocks')
+            if len(seen) >= 10:
+                break
+        if len(seen) < 10:
+            raise RuntimeError(f'block {i + 1} seen in only {len(seen)} of {len(self.blocks)} '
+                               'readings: not enough light for the overhead camera?')
+        data = np.array([[q.position.x, q.position.y, q.position.z,
+                          2 * np.arctan2(q.orientation.z, q.orientation.w)]
+                         for q in (m.poses[i] for m in seen)])
+        med = np.median(data, axis=0)
+        close = data[np.linalg.norm(data[:, :2] - med[:2], axis=1) < 0.005]
+        if len(close) < 0.8 * len(data):
+            raise RuntimeError(f'block {i + 1} jumps between readings: only {len(close)} of '
+                               f'{len(data)} agree within 5 mm')
+        return np.median(close, axis=0)
 
     # --- the sequence ---------------------------------------------------------------------
     def run(self):
