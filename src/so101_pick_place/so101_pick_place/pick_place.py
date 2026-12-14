@@ -34,7 +34,8 @@ TILTS = np.radians([0, 10, 20, 30])  # the steepest approach that reaches wins
 P_STAR = {60: (760.9, 366.5, 49.7), 30: (779.3, 449.5, 22.6), 0: (810.7, 585.3, 5.6)}
 JAC = {60: np.array([[-0.5, 4.87], [4.11, 1.2], [-0.7, -1.69]]),
        30: np.array([[-1.1, 3.81], [5.01, 0.83], [-0.24, -1.95]])}
-LOOK_MAX = 0.02  # m: the wrist camera may not move the aim more than this from the overhead one
+LOOK_MAX = 0.02  # m: from 3 cm above the grasp down, the wrist may not move the aim more than this
+HOVER_LOOK_MAX = 0.05  # m: at 6 cm the overhead camera was seen 20-35 mm off; the wrist was right
 JOINT_SPEED = 0.25  # rad/s for the direct vertical moves (the driver caps at 0.38)
 
 
@@ -76,7 +77,12 @@ class PickPlace(Node):
         return future.result()
 
     def send(self, client, goal):
-        handle = self.wait(client.send_goal_async(goal))
+        for _ in range(3):  # a goal is sometimes lost on the way (rclpy/DDS): ask again
+            future = client.send_goal_async(goal)
+            rclpy.spin_until_future_complete(self, future, timeout_sec=10.0)
+            if future.done():
+                break
+        handle = self.wait(future)
         if not handle.accepted:
             raise RuntimeError('goal rejected')
         return self.wait(handle.get_result_async()).result
@@ -318,9 +324,9 @@ class PickPlace(Node):
         self.move_to(q_pre)
         q_hover, _, shift = self.refine([x, y, z + up], yaw, q_pre, np.zeros(3))
         if p('stage').value in ('hover', 'descend', 'full'):
-            x, y, q_hover, shift, off = self.look(x, y, z, yaw, q_hover, shift, up)
-            if off > LOOK_MAX:
-                raise RuntimeError('the wrist and overhead cameras disagree by more than 20 mm')
+            x, y, q_hover, shift, off = self.look(x, y, z, yaw, q_hover, shift, up, HOVER_LOOK_MAX)
+            if off > HOVER_LOOK_MAX and p('stage').value != 'hover':  # hover only looks
+                raise RuntimeError('the wrist and overhead cameras disagree by more than 50 mm')
         if p('stage').value == 'settle':
             # does the arm still move after a vertical move, or does it keep a fixed offset?
             target = np.array([x, y, z])
