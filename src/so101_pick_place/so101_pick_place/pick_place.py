@@ -27,11 +27,12 @@ from so101_pick_place.kinematics import ARM, Arm, joint_limits
 
 PARK = [0.0, -1.6, 1.35, 1.0, 0.0]  # the pose the arm rests in, out of the cameras' way
 TILTS = np.radians([0, 10, 20, 30])  # the steepest approach that reaches wins
-# Wrist camera, measured on the real arm (2026-12-13): P_STAR is where the lit face of the block
-# sits in the image (u, v) with the block between the open jaws, taught by hand, and the tip z in
-# mm at that moment; JAC is the pixel change per mm of tip (rows dx, dy, dz; columns u, v).
-# Keys are the height above the grasp in mm. shortcut: J at 0 reuses the 30 mm one.
-P_STAR = {60: (760.9, 366.5, 49.7), 30: (779.3, 449.5, 22.6), 0: (810.7, 585.3, 5.6)}
+# Wrist camera, measured on the real arm with the lamp on (P_STAR 2026-12-14, JAC 2026-12-13):
+# P_STAR is where the block sits in the image (u, v) with it between the open jaws, taught by
+# hand, and the tip z in mm at that moment; JAC is the pixel change per mm of tip (rows dx, dy,
+# dz; columns u, v). Keys are the height above the grasp in mm.
+# shortcut: JAC was measured on the lit face in dim light; J at 0 reuses the 30 mm one.
+P_STAR = {60: (723.6, 348.5, 51.0), 30: (744.6, 426.0, 23.9), 0: (776.2, 514.1, 6.2)}
 JAC = {60: np.array([[-0.5, 4.87], [4.11, 1.2], [-0.7, -1.69]]),
        30: np.array([[-1.1, 3.81], [5.01, 0.83], [-0.24, -1.95]])}
 LOOK_MAX = 0.02  # m: from 3 cm above the grasp down, the wrist may not move the aim more than this
@@ -93,10 +94,10 @@ class PickPlace(Node):
             rclpy.spin_once(self, timeout_sec=0.05)
 
     def wrist_px(self):
-        """Pixel of the lit face of the blue block in the wrist image (median of 5 frames).
+        """Pixel of the blue block in the wrist image (median of 5 frames).
 
-        shortcut: the shaded faces are as dark as the black squares, so only the lit face is
-        seen; its centroid moves a few px with the light and the block's yaw.
+        shortcut: the lamp must be on as when P_STAR was taught: in dim light only a lit face
+        passes the colour test and the centroid moves by tens of px.
         """
         self.wrist.clear()
         found = []
@@ -109,7 +110,7 @@ class PickPlace(Node):
                     cv2.inRange(cv2.cvtColor(img, cv2.COLOR_BGR2HSV), (105, 80, 60),
                                 (130, 255, 255)), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
                 n, _, stats, cen = cv2.connectedComponentsWithStats(mask)
-                big = [i for i in range(1, n) if 1500 <= stats[i, 4] <= 30000]
+                big = [i for i in range(1, n) if 1500 <= stats[i, 4] <= 80000]
                 if big:
                     found.append(cen[max(big, key=lambda i: stats[i, 4])])
         if len(found) < 5:
