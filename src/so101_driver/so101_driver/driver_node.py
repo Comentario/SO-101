@@ -40,6 +40,7 @@ class DriverNode(Node):
         self.declare_parameter('max_step_ticks', 5)
         self.declare_parameter('goal_tolerance_default', [DEFAULT_TOL])
         self.declare_parameter('gripper_squeeze_ticks', 20)
+        self.declare_parameter('mock_object_ticks', 0)  # mock only: a block stops the gripper here
         self.names = self.get_parameter('joint_names').value
         self.lo = self.get_parameter('range_min').value
         self.hi = self.get_parameter('range_max').value
@@ -62,6 +63,9 @@ class DriverNode(Node):
         self.targets = None  # where the commands ask to go; goals ramp toward it
         if self.get_parameter('use_mock').value:
             self.bus = MockBus(start=[2048] * len(self.names))
+            if self.get_parameter('mock_object_ticks').value and 'gripper' in self.names:
+                self.bus.floor[self.names.index('gripper')] = self.get_parameter(
+                    'mock_object_ticks').value
         else:
             from so101_driver.feetech_bus import FeetechBus  # needs the SDK: real board only
             self.bus = FeetechBus(self.get_parameter('port').value,

@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>so101_pick_place</name>
+  <version>0.0.0</version>
+  <description>Pick and place of the SO-101: kinematics with a vertical gripper and the sequence node.</description>
+  <maintainer email="alipazaga.daniel@gmail.com">Daniel Alipazaga Lazo</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>so101_description</exec_depend>
+  <exec_depend>so101_driver</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>moveit_msgs</exec_depend>
+  <exec_depend>control_msgs</exec_depend>
+  <exec_depend>so101_moveit_config</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

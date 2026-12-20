@@ -1,9 +1,23 @@
 # SO-101 test bench
 
-A ROS 2 driver and test bench for the low-cost SO-101 robot arm (Feetech STS3215 servos on a Waveshare serial board).
-The goal is not a fancy demo: it is a driver that is **safe by default**, plus tests that run **without the arm**.
+A ROS 2 Humble stack for the low-cost SO-101 robot arm (Feetech STS3215 servos on a Waveshare serial board): a driver that is **safe by default**, tests that run **without the arm**, MoveIt, two cameras, a block detector and an autonomous pick and place of two small blue blocks (25.5 mm).
 
-> Work in progress. The status table says what is done, what is verified on the real arm, and what is not.
+> Work in progress. The status table says what is done, what is verified on the real arm, and what is not. The pick and place has worked **once** end to end on the real arm (2026-12-14): that is one success, not a success rate.
+
+## The whole system: three processes
+
+One picture per process (PNGs in [docs/](docs/); regenerate with `python3 docs/graphs.py`).
+Boxes are nodes, ovals are topics, actions and services are drawn as request / answer arrows, gray dashed boxes belong to another process.
+
+| Process | Starts | What it holds | Graph |
+|---|---|---|---|
+| 1 | `move_group.launch.py` | `so101_driver`, `robot_state_publisher`, `move_group` (MoveIt) | [process1.png](docs/process1.png) |
+| 2 | `cameras.launch.py` | two `usb_cam`, the static camera TF, `block_detector` | [process2.png](docs/process2.png) |
+| 3 | `pick_place` | the pick and place node: client of MoveIt, the driver and the gripper | [process3.png](docs/process3.png) |
+
+How a pick goes: the overhead camera finds the block (`/blocks`), `pick_place` moves above it with MoveIt, the wrist camera aligns the gripper over the block, a staged vertical descent, the gripper closes (`stalled` = a block is held), MoveIt carries it, and it is placed from the encoders.
+
+The rest of this page describes the driver (package `so101_driver`) in detail.
 
 ## How it fits together
 
@@ -73,40 +87,54 @@ Bad goals are **rejected, not clamped**: a client that asks for something outsid
 | | Step | State |
 |---|---|---|
 | ✅ | Driver: joint states, safe commands, torque service | Verified on the arm: 49.9 Hz, worst gap 45 ms |
-| ✅ | `FollowJointTrajectory` action | Verified on the arm: feedback, cancel, rejections, `-5`, a six-joint run that ends `SUCCEEDED` |
-| 🟡 | `MockBus` and node tests without the arm | Part 1 done: 43 tests pass, 1 skipped |
-| ⬜ | Watchdog (stop if commands go silent) | Designed, **not implemented** |
-| ⬜ | Integration tests, CI, Docker | Planned |
-| ⬜ | MoveIt | Not started. The action already speaks `FollowJointTrajectory`, which is what MoveIt connects to |
+| ✅ | `FollowJointTrajectory` and `GripperCommand` actions | Verified on the arm: feedback, cancel, rejections, `-5`; the gripper ends `stalled` when it holds a block |
+| ✅ | `MockBus` and node tests without the arm | Driver 78 tests pass (1 skipped); cameras 8, pick and place 6, MoveIt config 3 |
+| ✅ | MoveIt (OMPL, joint goals) | Used on the real arm for the free moves |
+| ✅ | Cameras (overhead + wrist), calibration, block detector | With the lamp on: 400 of 400 frames, std 0.4 mm. In dim light it was unreliable |
+| 🟡 | Pick and place | **One** full autonomous run on the real arm (2026-12-14): block at (0.22, 0.055), placed within 1.2 mm of the target and left standing. Repeatability not measured |
+| ⬜ | Watchdog (stop if commands go silent) | Designed, **not implemented** (the parameter exists but nothing reads it) |
+| ⬜ | Evaluation (success rate over several positions), integration tests, CI, Docker | Planned |
 
 ## Run
 
 ```bash
-colcon build --packages-select so101_driver && source install/setup.bash
+colcon build && source install/setup.bash
 
-# real arm (port and joint ids in config/so101.yaml)
-ros2 run so101_driver driver_node --ros-args --params-file src/so101_driver/config/so101.yaml
+# Process 1: driver + MoveIt (use_mock:=true runs without the arm)
+ros2 launch so101_moveit_config move_group.launch.py use_mock:=false rviz:=false
 
-# no arm: unit tests and the node on MockBus
+# Process 2: cameras + block detector (needs the cameras attached to WSL, see so101_cameras/README.md)
+ros2 launch so101_cameras cameras.launch.py
+
+# Process 3: torque on, then the pick and place (the numpy in ~/.local breaks cv2: keep it out)
+ros2 service call /so101/enable_torque std_srvs/srv/SetBool "{data: true}"
+PYTHONNOUSERSITE=1 ros2 run so101_pick_place pick_place --ros-args -p stage:=full
+
+# no arm: unit tests
 cd src/so101_driver && python3 -m pytest test -q
 ```
+
+The arm must be clear and someone present before the last command: it moves. Package details: [so101_cameras](src/so101_cameras/README.md), [so101_moveit_config](src/so101_moveit_config/README.md), [so101_pick_place](src/so101_pick_place/README.md).
 
 ## Repo map
 
 ```
-src/so101_driver/
-  so101_driver/   servo_bus.py (interface), feetech_bus.py (real), mock_bus.py (tests),
-                  limits.py and trajectory.py (pure functions), driver_node.py (the node)
-  test/           limits, trajectory, MockBus, node on the mock
-  config/         ports, joint ids, calibrated ranges, limits
-tools/            small bring-up scripts (ping, read, move one joint)
-docs/bug_log.md   every bug found, how it was found, what it taught
+src/so101_driver/        driver node, ServoBus (real and mock), pure helpers, config, tests
+src/so101_description/   URDF and meshes
+src/so101_moveit_config/ MoveIt config and launch
+src/so101_cameras/       usb_cam launch, camera calibration, block detector
+src/so101_pick_place/    pick_place node, own FK / IK
+tools/                   small bring-up scripts (ping, read, move one joint)
+docs/                    node graphs (graphs.py, process1-3), bug_log.md
 ```
 
 ## Known limits (measured, not hidden)
 
-- The arm **stops short** of its goal. The error is steady (ten readings one second apart were identical) and goes from 0.006 to 0.14 rad depending on the joint; the elbow is the worst. Cause not confirmed: the supply is about 5 V and low torque is the main suspect.
-- So the six-joint demo passes only with per-joint tolerances taken from measurement (elbow 0.15 rad, wrist_flex 0.05 rad). The margins are thin, so a pass is **not guaranteed on every run**.
-- The trajectory loop has no automated test yet. One trajectory at a time.
+- The arm **stops short** of its goal by a steady, direction-dependent amount (0.006 to 0.14 rad, the elbow is the worst), so goal tolerances are per joint and measured. Cause not confirmed: the supply is about 5 V for 7.4 V servos.
+- After a free MoveIt move the tip is 13 to 19 mm off; the pick and place corrects it from the encoders and the wrist camera. The place has no visual correction (about 5 mm).
+- The wrist camera pixel was taught **with the lamp on**: if the light changes, run `-p stage:=teach` again.
+- Reach with the gripper vertical is practically x 0.18 to 0.24 m, |y| up to about 0.08 m.
+- The two blocks are named by distance to the base, with no tracking.
+- One goal at a time in the driver (trajectory and gripper share a lock); the trajectory loop is tested only through the node on the mock.
 
 The full story, with each bug and what it taught, is in [docs/bug_log.md](docs/bug_log.md).
