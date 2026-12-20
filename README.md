@@ -6,7 +6,7 @@ A ROS 2 Humble stack for the low-cost SO-101 robot arm (Feetech STS3215 servos o
 
 ## The whole system: three processes
 
-One picture per process (PNG and vector PDF in [docs/](docs/); regenerate with `python3 docs/graphs.py`).
+One picture per process (PNGs in [docs/](docs/); regenerate with `python3 docs/graphs.py`).
 Boxes are nodes, ovals are topics, actions and services are drawn as request / answer arrows, gray dashed boxes belong to another process.
 
 | Process | Starts | What it holds | Graph |

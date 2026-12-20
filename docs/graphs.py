@@ -1,4 +1,4 @@
-"""Draw the ROS node graphs of the project, one image per process (docs/process1.png/.pdf).
+"""Draw the ROS node graphs of the project, one image per process (docs/process1-3.png).
 
 Conventions: boxes = nodes (gray dashed = node of another process), ovals = topics.
 An action/service is ONE arrow from client to server (name above, type below) and one arrow
@@ -63,7 +63,6 @@ class Canvas:
 
     def save(self, name):
         self.fig.savefig(os.path.join(OUT, name + '.png'), dpi=110)
-        self.fig.savefig(os.path.join(OUT, name + '.pdf'))
         plt.close(self.fig)
 
 
